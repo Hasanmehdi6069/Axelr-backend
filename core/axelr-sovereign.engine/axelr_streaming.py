@@ -16,7 +16,6 @@ Provides:
 Honest contract: cancellation is cooperative. The transcribe path checks
 the token between inference steps, not inside the model's forward pass.
 """
-
 from __future__ import annotations
 
 import asyncio
@@ -27,7 +26,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 import numpy as np
-from axelr_engine import edit_distance, metaphone, soundex
+
+from axelr_engine import edit_distance, soundex, metaphone
 from axelr_utils import get_logger
 
 logger = get_logger(__name__)
@@ -88,10 +88,8 @@ class CancellationToken:
     def on_cancel(self, cb: Callable[[], None]) -> None:
         with self._lock:
             if self._cancelled:
-                try:
-                    cb()
-                except Exception:
-                    logger.exception("cancel_callback_immediate")
+                try: cb()
+                except Exception: logger.exception("cancel_callback_immediate")
                 return
             self._callbacks.append(cb)
 
@@ -151,10 +149,8 @@ class CompositeToken:
         with self._lock:
             tokens = list(self._tokens)
         for t in tokens:
-            try:
-                t.cancel(reason)
-            except Exception:
-                logger.exception("composite_cancel_child_failed")
+            try: t.cancel(reason)
+            except Exception: logger.exception("composite_cancel_child_failed")
 
     def throw_if_cancelled(self) -> None:
         for t in self._tokens:
@@ -164,11 +160,9 @@ class CompositeToken:
 def cancel_after(seconds: float, reason: str = "timeout") -> CancellationToken:
     """Create a token that auto-cancels after `seconds`. Daemon thread."""
     token = CancellationToken()
-
     def _fire() -> None:
         time.sleep(seconds)
         token.cancel(reason)
-
     threading.Thread(target=_fire, daemon=True).start()
     return token
 
@@ -184,7 +178,6 @@ class _DedupEntry:
 
 class RequestDeduplicator:
     """LRU-bounded idempotency cache with TTL."""
-
     __slots__ = ("_entries", "_cap", "_ttl", "_lock")
 
     def __init__(self, cap: int = 256, ttl_s: float = 60.0) -> None:
@@ -224,8 +217,8 @@ class RequestDeduplicator:
 # ═══════════════════════════════════════════════════════════════════════
 class StreamingPartialEmitter:
     """Emits partial transcripts (~5 Hz) during long inferences. Cancellation-aware."""
-
-    __slots__ = ("_send", "_min_interval_s", "_last_emit_ts", "_last_text", "_token", "_sent_count", "_lock")
+    __slots__ = ("_send", "_min_interval_s", "_last_emit_ts", "_last_text",
+                 "_token", "_sent_count", "_lock")
 
     def __init__(
         self,
@@ -273,7 +266,6 @@ class StreamingPartialEmitter:
 @dataclass
 class RequestContext:
     """Bundles cancellation + emitter per IPC request."""
-
     req_id: int
     token: CancellationToken = field(default_factory=CancellationToken)
     partial_emitter: Optional[StreamingPartialEmitter] = None
@@ -297,7 +289,6 @@ class ChunkerConfig:
 
 class StreamingASRChunker:
     """Splits a growing PCM stream into overlapping chunks. Frame-accurate."""
-
     __slots__ = ("config", "_buffer", "_emitted_up_to", "_chunk_index")
 
     def __init__(self, config: Optional[ChunkerConfig] = None) -> None:
@@ -363,103 +354,23 @@ class BeamConfig:
     common_word_bonus: float = 0.2
 
 
-_GLOBAL_COMMON = frozenset(
-    {
-        "the",
-        "a",
-        "an",
-        "and",
-        "or",
-        "but",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "have",
-        "has",
-        "had",
-        "do",
-        "does",
-        "did",
-        "will",
-        "would",
-        "could",
-        "should",
-        "may",
-        "might",
-        "must",
-        "can",
-        "i",
-        "you",
-        "he",
-        "she",
-        "it",
-        "we",
-        "they",
-        "me",
-        "him",
-        "her",
-        "us",
-        "them",
-        "my",
-        "your",
-        "his",
-        "its",
-        "our",
-        "their",
-        "this",
-        "that",
-        "these",
-        "those",
-        "to",
-        "of",
-        "in",
-        "on",
-        "at",
-        "for",
-        "with",
-        "by",
-        "from",
-        "as",
-        "into",
-        "about",
-        "like",
-        "not",
-        "no",
-        "yes",
-        "so",
-        "if",
-        "then",
-        "than",
-        "there",
-        "here",
-        "they're",
-        "you're",
-        "we're",
-        "it's",
-        "receive",
-        "believe",
-        "achieve",
-        "separate",
-        "occurred",
-        "definitely",
-        "their",
-        "there",
-        "they're",
-        "your",
-        "you're",
-        "to",
-        "too",
-        "two",
-    }
-)
+_GLOBAL_COMMON = frozenset({
+    "the", "a", "an", "and", "or", "but", "is", "are", "was", "were",
+    "be", "been", "have", "has", "had", "do", "does", "did", "will",
+    "would", "could", "should", "may", "might", "must", "can", "i",
+    "you", "he", "she", "it", "we", "they", "me", "him", "her", "us",
+    "them", "my", "your", "his", "its", "our", "their", "this", "that",
+    "these", "those", "to", "of", "in", "on", "at", "for", "with", "by",
+    "from", "as", "into", "about", "like", "not", "no", "yes", "so",
+    "if", "then", "than", "there", "here", "they're", "you're", "we're",
+    "it's", "receive", "believe", "achieve", "separate", "occurred",
+    "definitely", "their", "there", "they're", "your", "you're",
+    "to", "too", "two",
+})
 
 
 class PhoneticBeamDecoder:
     """Re-ranks ASR token hypotheses by phonetic + edit-distance scoring."""
-
     __slots__ = ("config", "_cache")
 
     def __init__(self, config: Optional[BeamConfig] = None) -> None:
@@ -566,16 +477,8 @@ async def stream_and_transcribe(
 
 
 __all__ = [
-    "CancelledError",
-    "CancellationToken",
-    "CompositeToken",
-    "cancel_after",
-    "RequestDeduplicator",
-    "StreamingPartialEmitter",
-    "RequestContext",
-    "ChunkerConfig",
-    "StreamingASRChunker",
-    "BeamConfig",
-    "PhoneticBeamDecoder",
-    "stream_and_transcribe",
+    "CancelledError", "CancellationToken", "CompositeToken", "cancel_after",
+    "RequestDeduplicator", "StreamingPartialEmitter", "RequestContext",
+    "ChunkerConfig", "StreamingASRChunker",
+    "BeamConfig", "PhoneticBeamDecoder", "stream_and_transcribe",
 ]

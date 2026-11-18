@@ -1,31 +1,19 @@
 """Pydantic v2 schemas for all PayPal module entry points. Strict, forbid extra."""
-
 from __future__ import annotations
 
 from decimal import Decimal
-from enum import Enum
 from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, ValidationError
 
 Currency = Literal[
-    "USD",
-    "EUR",
-    "GBP",
-    "CAD",
-    "AUD",
-    "JPY",
-    "INR",
-    "BRL",
-    "MXN",
-    "SGD",
-    "HKD",
-    "NZD",
+    "USD", "EUR", "GBP", "CAD", "AUD", "JPY",
+    "INR", "BRL", "MXN", "SGD", "HKD", "NZD",
 ]
 
 IntentType = Literal["CAPTURE", "AUTHORIZE"]
 ItemCategory = Literal["DIGITAL_GOODS", "PHYSICAL_GOODS", "DONATION"]
 
+from enum import Enum
 
 class TransactionState(str, Enum):
     INITIATED = "INITIATED"
@@ -35,10 +23,8 @@ class TransactionState(str, Enum):
     CAPTURED = "CAPTURED"
     REFUNDED = "REFUNDED"
 
-
 class PaymentIntent(BaseModel):
     """Model representing a parsed payment intent from natural language"""
-
     amount: str
     currency: Currency
     confidence: float
@@ -71,8 +57,7 @@ class CreateOrderRequest(BaseModel):
     description: str = Field(default="Axelr order", max_length=127)
     reference_id: str = Field(
         default="default",
-        min_length=1,
-        max_length=255,
+        min_length=1, max_length=255,
         pattern=r"^[A-Za-z0-9_\-\.]+$",
     )
     return_url: str | None = Field(default=None, max_length=2048)
@@ -88,14 +73,14 @@ class CreateOrderRequest(BaseModel):
             dec = Decimal(v)
         except Exception as e:
             raise ValueError(f"total amount must be a valid Decimal string: {v}") from e
-
+            
         # Check for NaN or Infinity
         if not dec.is_finite():
             raise ValueError(f"Amount must be finite, got {v}")
-
+            
         if dec <= 0 or dec > Decimal("1000000"):
             raise ValueError(f"Amount must be >0 and <=1000000, got {dec}")
-
+            
         if dec != dec.quantize(Decimal("0.01")):
             raise ValueError("Amount must have at most 2 decimal places")
         return v
@@ -105,14 +90,18 @@ class CreateOrderRequest(BaseModel):
         """Validate sum of items matches total order amount within currency precision"""
         if not self.items:
             return self
-
+            
         order_amount = Decimal(self.amount)
         items_total = sum((item.unit_amount * item.quantity for item in self.items), Decimal("0"))
-
+        
         # Allow for 0.01 currency precision difference
         if abs(items_total - order_amount) > Decimal("0.01"):
-            raise ValueError(f"Items total {items_total} does not match order total {order_amount}")
+            raise ValueError(
+                f"Items total {items_total} does not match order total {order_amount}"
+            )
         return self
+
+
 
 
 class CaptureOrderRequest(BaseModel):
@@ -144,14 +133,14 @@ class RefundRequest(BaseModel):
         try:
             dec = Decimal(v)
         except Exception as e:
-            raise ValueError("total amount must be a valid Decimal string") from e
-
+            raise ValueError(f"total amount must be a valid Decimal string") from e
+            
         if not dec.is_finite():
             raise ValueError("Amount must be finite")
-
+            
         if dec <= 0 or dec > Decimal("1000000"):
             raise ValueError(f"Amount must be >0 and <=1000000, got {dec}")
-
+            
         if dec != dec.quantize(Decimal("0.01")):
             raise ValueError("Amount must have at most 2 decimal places")
         return v
@@ -159,7 +148,6 @@ class RefundRequest(BaseModel):
 
 class WebhookEvent(BaseModel):
     """Strict PayPal webhook payload validation for all entry webhooks"""
-
     model_config = ConfigDict(extra="forbid")
     id: str = Field(..., min_length=1, max_length=128)
     event_type: str = Field(..., min_length=1, max_length=128)
@@ -171,7 +159,6 @@ class WebhookEvent(BaseModel):
 
 class PayPalWebhookPayload(BaseModel):
     """Top-level webhook payload validation that enforces strict schema"""
-
     model_config = ConfigDict(extra="forbid")
     event_type: str = Field(..., min_length=1, max_length=128)
     webhook_event: WebhookEvent
@@ -191,9 +178,9 @@ def validate_paypal_webhook(payload: dict[str, Any]) -> PayPalWebhookPayload:
                 "resource_type": payload.get("resource_type"),
                 "resource": payload.get("resource", {}),
                 "create_time": payload.get("create_time"),
-                "summary": payload.get("summary"),
+                "summary": payload.get("summary")
             },
-            "verify_signature": True,
+            "verify_signature": True
         }
         return PayPalWebhookPayload(**normalized_payload)
     # Handle existing nested format

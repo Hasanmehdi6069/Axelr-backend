@@ -1,10 +1,8 @@
 """Input Schema Guardrails - Strict validation for all incoming user requests"""
-
-import logging
+from pydantic import BaseModel, Field, field_validator, ValidationInfo
+from typing import List, Optional, Dict, Any
 import re
-from typing import Any, Dict, Optional
-
-from pydantic import BaseModel, Field, field_validator
+import logging
 
 logger = logging.getLogger("axelr.core.guardrails")
 
@@ -17,10 +15,8 @@ BLOCKED_PATTERNS = [
     r"drop table|select \* from",
 ]
 
-
 class UserInputRequest(BaseModel):
     """Strict validation schema for all user input requests"""
-
     prompt: str = Field(..., min_length=1, max_length=32768, description="User's input prompt")
     user_id: str = Field(..., min_length=1, max_length=255, description="Unique user identifier")
     session_id: str = Field(..., min_length=1, max_length=255, description="Session identifier")
@@ -28,22 +24,22 @@ class UserInputRequest(BaseModel):
     model: Optional[str] = Field("llama3:70b")
     metadata: Optional[Dict[str, Any]] = Field(None)
 
-    @field_validator("prompt")
+    @field_validator('prompt')
     def validate_prompt_safety(cls, v: str) -> str:
         """Validate prompt against safety guardrails"""
         # Check length is reasonable
         if len(v.strip()) < 1:
             raise ValueError("Prompt cannot be empty")
-
+            
         # Check for blocked patterns
         for pattern in BLOCKED_PATTERNS:
             if re.search(pattern, v, re.IGNORECASE):
                 logger.warning(f"Blocked pattern detected in prompt: {pattern}")
-                raise ValueError("Input contains disallowed content")
-
+                raise ValueError(f"Input contains disallowed content")
+                
         return v.strip()
 
-    @field_validator("model")
+    @field_validator('model')
     def validate_model(cls, v: Optional[str]) -> str:
         """Validate requested model is allowed"""
         allowed_models = {"llama3:8b", "llama3:70b", "llama3.1:405b", "mistral:8x7b"}
@@ -54,9 +50,9 @@ class UserInputRequest(BaseModel):
 
 class InputSchemaGuardrails:
     """Centralized input validation guardrails for all AXELR AI endpoints"""
-
+    
     _instance: Optional["InputSchemaGuardrails"] = None
-
+    
     def __init__(self):
         self.validation_count = 0
         self.blocked_count = 0
@@ -85,9 +81,7 @@ class InputSchemaGuardrails:
         return {
             "total_validations": self.validation_count,
             "total_blocked": self.blocked_count,
-            "pass_rate": round((self.validation_count / (self.validation_count + self.blocked_count)) * 100, 2)
-            if (self.validation_count + self.blocked_count) > 0
-            else 100.0,
+            "pass_rate": round((self.validation_count / (self.validation_count + self.blocked_count)) * 100, 2) if (self.validation_count + self.blocked_count) > 0 else 100.0
         }
 
 

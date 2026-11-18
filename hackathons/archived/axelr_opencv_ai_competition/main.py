@@ -1,14 +1,11 @@
 """aiohttp module entrypoint."""
-
 from __future__ import annotations
 
 import logging
 
 from aiohttp import web
 
-from .core import health
-from .core import init as init_core
-from .core import shutdown as shutdown_core
+from .core import health, init as init_core, shutdown as shutdown_core
 
 logger = logging.getLogger("axelr.opencv_ai.main")
 
@@ -30,6 +27,5 @@ async def _health_handler(_request: web.Request) -> web.Response:
 
 def init_opencv_module(app):
     return init_module(app)
-
 
 __all__ = ["init_module", "init_opencv_module"]

@@ -1,17 +1,17 @@
 """Nebius Cloud inference client with robust retry logic, region failover, and cross-region load balancing"""
-
 from __future__ import annotations
 
 import asyncio
+import aiohttp
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-import aiohttp
-
 from .retry import inference_retry_wrapper
 from .schemas import (
+    NebiusChatCompletionRequest,
     NebiusChatCompletionResponse,
     validate_inference_request,
 )
@@ -22,7 +22,6 @@ logger = logging.getLogger("axelr.nebius.inference")
 @dataclass(slots=True)
 class RegionCircuitBreaker:
     """Circuit breaker for region health management with health metrics"""
-
     region: str
     failure_count: int = 0
     success_count: int = 0
@@ -70,7 +69,6 @@ class RegionCircuitBreaker:
 @dataclass(frozen=True, slots=True)
 class NebiusSettings:
     """Configuration settings for Nebius Cloud integration"""
-
     api_endpoint: str
     api_key: str
     regions: List[str]
@@ -84,7 +82,7 @@ class NebiusSettings:
         """Load settings from environment variables"""
         regions = [r.strip() for r in os.environ.get("NEBIUS_REGIONS", "eu-west-1,us-east-1").split(",") if r.strip()]
         models = [m.strip() for m in os.environ.get("NEBIUS_MODELS", "llama3:70b").split(",") if m.strip()]
-
+        
         return cls(
             api_endpoint=os.environ.get("NEBIUS_API_ENDPOINT", "https://api.studio.nebius.ai/v1"),
             api_key=os.environ.get("NEBIUS_API_KEY", ""),
@@ -98,13 +96,14 @@ class NebiusSettings:
 
 class NebiusInferenceClient:
     """Production inference client for Nebius Cloud with all hardening features"""
-
+    
     _instance: Optional[NebiusInferenceClient] = None
-
+    
     def __init__(self):
         self.settings = NebiusSettings.from_env()
         self.circuit_breakers: Dict[str, RegionCircuitBreaker] = {
-            region: RegionCircuitBreaker(region=region) for region in self.settings.regions
+            region: RegionCircuitBreaker(region=region) 
+            for region in self.settings.regions
         }
         self.global_semaphore = asyncio.Semaphore(self.settings.max_concurrent_inferences)
         self._session: Optional[aiohttp.ClientSession] = None
@@ -123,10 +122,13 @@ class NebiusInferenceClient:
         """Initialize HTTP session, connections, and background cleanup"""
         if self._initialized:
             return
-
+            
         self._session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.settings.request_timeout),
-            headers={"Authorization": f"Bearer {self.settings.api_key}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {self.settings.api_key}",
+                "Content-Type": "application/json"
+            }
         )
         # Start connection pooling maintenance loop
         self._cleanup_task = asyncio.create_task(self._connection_pool_maintenance_loop())
@@ -139,9 +141,7 @@ class NebiusInferenceClient:
             try:
                 await asyncio.sleep(30.0)
                 if self._session and not self._session.closed:
-                    logger.debug(
-                        f"Connection pool stats: {self._session.connector.used_connections}/{self._session.connector.limit} used"
-                    )
+                    logger.debug(f"Connection pool stats: {self._session.connector.used_connections}/{self._session.connector.limit} used")
             except asyncio.CancelledError:
                 logger.info("Connection pool maintenance loop cancelled")
                 return
@@ -155,17 +155,15 @@ class NebiusInferenceClient:
         for region in self.settings.regions:
             breaker = self.circuit_breakers[region]
             if await breaker.allow_request():
-                available_regions.append(
-                    (
-                        breaker.active_requests,  # Primary sort key: active load
-                        breaker.success_count,  # Secondary sort key: success rate
-                        region,
-                    )
-                )
-
+                available_regions.append((
+                    breaker.active_requests,  # Primary sort key: active load
+                    breaker.success_count,    # Secondary sort key: success rate
+                    region
+                ))
+        
         if not available_regions:
             return None
-
+            
         # Select region with lowest active requests, then highest success rate
         available_regions.sort(key=lambda x: (x[0], -x[1]))
         selected = available_regions[0][2]
@@ -174,7 +172,11 @@ class NebiusInferenceClient:
 
     @inference_retry_wrapper()
     async def create_chat_completion(
-        self, messages: List[Dict[str, str]], model: str = "llama3:70b", stream: bool = False, **kwargs
+        self, 
+        messages: List[Dict[str, str]],
+        model: str = "llama3:70b",
+        stream: bool = False,
+        **kwargs
     ) -> Dict[str, Any]:
         """
         Create a chat completion with full validation, retry logic, and region failover.
@@ -182,9 +184,12 @@ class NebiusInferenceClient:
         """
         async with self.global_semaphore:  # Global concurrency limiting
             # Validate request before sending
-            validated_request = validate_inference_request(
-                {"model": model, "messages": messages, "stream": stream, **kwargs}
-            )
+            validated_request = validate_inference_request({
+                "model": model,
+                "messages": messages,
+                "stream": stream,
+                **kwargs
+            })
 
             # Find an available region with least load
             region = await self._get_available_region()
@@ -192,23 +197,24 @@ class NebiusInferenceClient:
                 raise RuntimeError("No available inference regions - all circuits are open")
 
             circuit_breaker = self.circuit_breakers[region]
-
+            
             try:
                 if not self._session:
                     await self.init()
 
                 # Send request to Nebius API with non-blocking I/O
                 async with self._session.post(
-                    f"{self.settings.api_endpoint}/chat/completions", json=validated_request.model_dump()
+                    f"{self.settings.api_endpoint}/chat/completions",
+                    json=validated_request.model_dump()
                 ) as response:
                     response.raise_for_status()
                     result = await response.json()
-
+                    
                     # Validate response
                     validated_response = NebiusChatCompletionResponse(**result)
                     await circuit_breaker.record_success()
                     logger.debug(f"Inference completed successfully in region {region}")
-
+                    
                     return validated_response.model_dump()
 
             except Exception as e:
@@ -224,7 +230,7 @@ class NebiusInferenceClient:
                 await self._cleanup_task
             except asyncio.CancelledError:
                 pass
-
+                
         if self._session and not self._session.closed:
             await self._session.close()
         logger.info("Nebius inference client resources cleaned up")
