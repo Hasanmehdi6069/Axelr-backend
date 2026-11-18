@@ -1,8 +1,8 @@
-<<<<<<< HEAD
-"""Layer 3 — Anti-Hallucination Engine Orchestrator (v1.5).
+"""Layer 3 — Anti-Hallucination Engine Orchestrator (v1.7).
 
-Adds: async streaming iterator, self-diagnose, deterministic finalization,
-invariant self-check. Preserves all v1.4 behavior.
+Fixes the v1.5 file: the trailing v1.0 duplicate (which caused a module-level
+syntax error and would shadow the real class) has been removed. All v1.5
+behaviour and v1.6 dispatch/health/batch additions are preserved.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from ._verify import (
     check_arithmetic, negation_window, contradiction,
     request_fingerprint, replay_key, chunk_hash, sign_root, project_budget,
     stable_tie_break, verify_invariants,
+    LineageIndex,
     REASON_NEGATED,
 )
 from ._runtime import (
@@ -30,6 +31,7 @@ from ._runtime import (
 from .schemas import (
     DocumentParseError, ExtractionRequest, SchemaViolationError,
     UnverifiableDataError, VerifiedClaim, VerifiedPayload, compute_audit_hash,
+    REGISTRY, TierSpec,
 )
 
 log = logging.getLogger("axelr.ahe.engine")
@@ -245,7 +247,6 @@ class AntiHallucinationEngine:
                 if key in seen_keys:
                     verified[seen_keys[key]].verification.evidence_count += 1
                     continue
-                from ._verify import LineageIndex
                 li = LineageIndex()
                 li.record(c.field_name, canon_value, req.document_id,
                           c.chunk_id, v.char_start, v.char_end)
@@ -315,15 +316,10 @@ class AntiHallucinationEngine:
         )
         return payload
 
-    # ── Async streaming iterator (new in v1.5) ───────────────────────────
+    # ── Async streaming iterator ─────────────────────────────────────────
     async def run_streaming_iter(
         self, req: ExtractionRequest, raw_bytes: bytes,
     ) -> AsyncIterator[VerifiedClaim]:
-        """Yield verified claims one at a time. Consumer may break early.
-
-        No full payload is returned. Use .run_streaming() if you need the
-        aggregated VerifiedPayload (with signature, conformance score, etc.).
-        """
         budget = TIER_BUDGET.get(req.tier.lower())
         if budget is None:
             raise SchemaViolationError(f"Unknown tier {req.tier!r}")
@@ -388,7 +384,6 @@ class AntiHallucinationEngine:
                 key = (c.field_name, canon_value)
                 if key in seen_keys:
                     continue
-                from ._verify import LineageIndex
                 li = LineageIndex()
                 li.record(c.field_name, canon_value, req.document_id,
                           c.chunk_id, v.char_start, v.char_end)
@@ -418,10 +413,10 @@ class AntiHallucinationEngine:
 
         caps.check_total(total_chars)
 
-    # ── Self-diagnostic (new in v1.5) ────────────────────────────────────
+    # ── Self-diagnostic ──────────────────────────────────────────────────
     def self_diagnose(self) -> dict:
         report: dict = {
-            "engine_version": "axelr-ahe/1.5",
+            "engine_version": "axelr-ahe/1.7",
             "adjudicator_strict": self.adjudicator.strict,
             "chunk_batch_size": self.chunk_batch_size,
             "emit_chunk_hashes": self.emit_chunk_hashes,
@@ -565,7 +560,6 @@ class AntiHallucinationEngine:
     def _finalize_payload(self, payload: VerifiedPayload,
                           req: ExtractionRequest,
                           raw_bytes: bytes) -> None:
-        # Deterministic finalization order — bit-for-bit reproducible.
         payload.claims = stable_tie_break(payload.claims)
         payload.audit_hash = compute_audit_hash(payload)
         payload.merkle_root, payload.crc32 = build_audit(payload)
@@ -610,120 +604,74 @@ class AntiHallucinationEngine:
             canon_ratio=1.0, multi_doc_ratio=multi_doc,
         )
 
-        # Post-finalization invariant check. Non-invasive; raises if broken.
         violations = verify_invariants(payload)
         if violations:
             raise SchemaViolationError(
                 "Post-finalization invariant violation",
                 {"violations": violations[:5]},
             )
-=======
-"""
-Layer 3 — Anti-Hallucination Engine Orchestrator.
-==================================================
-Verify-Before-Output. Wires Agents 1→2→3, enforces the Pydantic schema at
-every hop, and runs a bounded self-correction loop on SCHEMA violations only.
-(A wrong value is NEVER retried: coercion is not verification.)
-"""
-from __future__ import annotations
-
-import logging
-import time
-from typing import Optional
-
-from .agents import AdjudicatorAgent, ExtractorAgent, SkepticAgent
-from .bounding import DocumentIngestor
-from .schemas import (
-    ExtractionRequest,
-    SchemaViolationError,
-    UnverifiableDataError,
-    VerifiedPayload,
-)
-
-log = logging.getLogger("axelr.ahe.engine")
 
 
-class AntiHallucinationEngine:
-    def __init__(
-        self, *,
-        max_self_correction_retries: int = 2,
-        extractor_timeout_s: float = 60.0,
-        max_chunk_chars: int = 1400,
-        max_claims: int = 500,
-    ) -> None:
-        self.ingestor = DocumentIngestor(max_chunk_chars=max_chunk_chars)
-        self.extractor = ExtractorAgent(
-            timeout_s=extractor_timeout_s,
-            max_self_correction_retries=max_self_correction_retries,
-        )
-        self.skeptic = SkepticAgent()
-        self.adjudicator = AdjudicatorAgent()
-        self.max_self_correction_retries = max_self_correction_retries
-        self.max_claims = max_claims
+# ═══════════════════════════════════════════════════════════════════════════
+# v1.6 additions: registry registration + dispatch/health/batch
+# ═══════════════════════════════════════════════════════════════════════════
+for _name, _b in TIER_BUDGET.items():
+    REGISTRY.register(TierSpec(
+        name=_name, max_chunk_chars=_b.max_chunk_chars,
+        max_claims=_b.max_claims, retries=_b.retries,
+        allow_llm=_b.allow_llm, max_files_per_prompt=_b.max_files_per_prompt,
+        monthly_queries=_b.monthly_queries, monthly_mb=_b.monthly_mb,
+    ))
 
-    async def run(self, req: ExtractionRequest, raw_bytes: bytes) -> VerifiedPayload:
-        t0 = time.perf_counter()
 
-        # ── Layer 1: deterministic ingestion & bounding ────────────────────
-        doc = self.ingestor.ingest(req, raw_bytes)
-        chunks_by_id = {c.chunk_id: c for c in doc.chunks}
-        log.info("ingest document_id=%s chunks=%d bytes=%d",
-                 req.document_id, len(doc.chunks), len(raw_bytes))
-        if not doc.chunks:
-            raise UnverifiableDataError(
-                "Source document contains no extractable text",
-                {"document_id": req.document_id},
-            )
+async def dispatch(req, raw_bytes, *, engine=None, replay_cache=None):
+    """One-call entry. Validates tier, checks breaker, dedupes by fingerprint."""
+    e = engine or AntiHallucinationEngine()
+    if req.tier.lower() not in TIER_BUDGET:
+        raise SchemaViolationError(f"Unknown tier {req.tier!r}")
+    if e.circuit_breaker.is_open():
+        raise UnverifiableDataError("circuit_open", {"stage": "dispatch"})
+    fp = request_fingerprint(
+        document_bytes=raw_bytes, query=req.query,
+        target_fields=req.target_fields, tier=req.tier,
+    )
+    if replay_cache is not None and fp in replay_cache:
+        return replay_cache[fp]
+    payload = await e.run(req, raw_bytes)
+    if replay_cache is not None:
+        replay_cache[fp] = payload
+    return payload
 
-        # ── Layer 2a: extractor with schema-enforced self-correction ──────
-        claims = []
-        correction_hint: Optional[str] = None
-        last_err: Optional[Exception] = None
-        for attempt in range(self.max_self_correction_retries + 1):
+
+def healthz(engine=None):
+    return (engine or AntiHallucinationEngine()).self_diagnose()
+
+
+def readyz(engine=None):
+    h = healthz(engine)
+    return {"ready": bool(h.get("healthy", False)), **h}
+
+
+def livez():
+    return {"live": True, "version": "axelr-ahe/1.7"}
+
+
+async def run_batch(reqs, *, engine=None, max_concurrency=4):
+    """Bounded-concurrency batch. Failures returned in-place, not raised."""
+    e = engine or AntiHallucinationEngine()
+    sem = asyncio.Semaphore(max_concurrency)
+
+    async def _one(req, raw):
+        async with sem:
             try:
-                claims = await self.extractor.extract(
-                    query=req.query,
-                    target_fields=req.target_fields,
-                    chunks=doc.chunks,
-                    workspace=req.workspace,
-                    tier=req.tier,
-                    correction_hint=correction_hint,
-                )
-                last_err = None
-                break
-            except SchemaViolationError as e:
-                last_err = e
-                correction_hint = (
-                    f"{e.message} :: details="
-                    f"{__import__('json').dumps(e.details)[:400]}"
-                )
-                log.warning("extractor schema violation attempt=%d error=%s",
-                            attempt + 1, e.message)
-        if last_err is not None:
-            raise last_err
+                return await e.run(req, raw)
+            except Exception as exc:
+                return exc
 
-        if len(claims) > self.max_claims:
-            raise SchemaViolationError(
-                f"Claim count {len(claims)} exceeds limit {self.max_claims}"
-            )
-
-        # ── Layer 2b: skeptic cross-examination ────────────────────────────
-        verdicts = [self.skeptic.cross_examine(c, chunks_by_id, doc)
-                    for c in claims]
-
-        # ── Layer 2c: adjudicator binary gate ──────────────────────────────
-        payload = self.adjudicator.adjudicate(
-            document_id=req.document_id,
-            claims=claims,
-            chunks_by_id=chunks_by_id,
-            verdicts=verdicts,
-        )
-
-        log.info("verified document_id=%s claims=%d audit=%s elapsed_ms=%.1f",
-                 req.document_id, len(payload.claims), payload.audit_hash[:12],
-                 (time.perf_counter() - t0) * 1000.0)
-        return payload
+    return await asyncio.gather(*(_one(r, b) for r, b in reqs))
 
 
-__all__ = ["AntiHallucinationEngine"]
->>>>>>> 79d9e927692298188bf012e464b8c80c2d251657
+__all__ = [
+    "AntiHallucinationEngine", "TIER_BUDGET", "TierBudget",
+    "dispatch", "healthz", "readyz", "livez", "run_batch",
+]

@@ -6,6 +6,7 @@ Asks users for critical permissions only when needed, maintains full transparenc
 """
 from __future__ import annotations
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -132,9 +133,87 @@ def check_permissions(consent: UserConsent, required: Iterable[str]) -> tuple[bo
             missing.append(perm_id)
     return len(missing) == 0, missing
 
+import json
+import os
+import threading
+from pathlib import Path
+from typing import Optional, Tuple, Dict, Any
+
+@dataclass(slots=True)
+class ConsentAuditEntry:
+    ts: float
+    perm_id: str
+    action: str   # "granted" | "denied" | "expired"
+
+class ConsentStore:
+    """Persists UserConsent + audit log. GDPR-compliant."""
+    SCHEMA_VERSION = 1
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        home = Path(os.environ.get("AXELR_HOME", Path.home() / ".axelr"))
+        home.mkdir(parents=True, exist_ok=True)
+        self._path = path or home / "consent.json"
+        self._audit_path = home / "consent_audit.jsonl"
+        self._lock = threading.Lock()
+        self._consent = self._load()
+
+    def _load(self) -> UserConsent:
+        if not self._path.exists():
+            return UserConsent()
+        try:
+            raw = json.loads(self._path.read_text())
+            if raw.get("schema_version") != self.SCHEMA_VERSION:
+                return UserConsent()
+            return UserConsent.from_dict(raw)
+        except Exception:
+            return UserConsent()
+
+    def save(self) -> None:
+        with self._lock:
+            self._path.write_text(json.dumps({
+                "schema_version": self.SCHEMA_VERSION,
+                "consent": self._consent.to_dict(),
+            }))
+
+    def grant(self, perm_id: str) -> None:
+        self._consent.grant(perm_id, time.time())
+        self._append_audit(perm_id, "granted")
+        self.save()
+
+    def deny(self, perm_id: str) -> None:
+        self._consent.deny(perm_id)
+        self._append_audit(perm_id, "denied")
+        self.save()
+
+    def _append_audit(self, perm_id: str, action: str) -> None:
+        entry = ConsentAuditEntry(time.time(), perm_id, action)
+        with self._audit_path.open("a") as f:
+            f.write(json.dumps(entry.__dict__) + "\n")
+
+    def check_graceful(self, required: Iterable[str]) -> Tuple[bool, list[str]]:
+        """Non-blocking permission check for graceful degradation."""
+        return check_permissions(self._consent, required)
+
+    def export_for_gdpr(self) -> Dict[str, Any]:
+        """Right-to-access: full consent state + audit trail."""
+        audit = []
+        if self._audit_path.exists():
+            for line in self._audit_path.read_text().splitlines():
+                try: audit.append(json.loads(line))
+                except: pass
+        return {"consent": self._consent.to_dict(), "audit": audit}
+
+    def forget(self) -> None:
+        """Right-to-erasure: wipe all consent state."""
+        self._consent = UserConsent()
+        if self._path.exists(): self._path.unlink()
+        if self._audit_path.exists(): self._audit_path.unlink()
+
 __all__ = [
     "Permission",
     "UserConsent",
+    "ConsentStore",
+    "ConsentAuditEntry",
     "CORE_PERMISSIONS",
     "get_required_permissions",
     "get_optional_permissions",

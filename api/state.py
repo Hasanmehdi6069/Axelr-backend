@@ -15,6 +15,7 @@ Also hosts:
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import importlib
@@ -110,7 +111,7 @@ class _AppState:
     orchestrator: Any = None
     global_ai_router: Any = None
 
-       # Sub-module instances (conversation memory, repo indexer, test loop)
+    # Sub-module instances (conversation memory, repo indexer, test loop)
     conversation_memory: Any = None
     repo_indexer: Any = None
     test_loop: Any = None
@@ -127,6 +128,17 @@ class _AppState:
     # Provider validation cache (Redis key constants)
     PROVIDER_VALIDATION_KEY: str = "axelr:provider:validation"
     PROVIDER_VALIDATION_TTL: int = 300
+
+    # PayPal token cache (used by integrations.py)
+    paypal_access_token: str | None = None
+    paypal_token_expiry: float = 0.0
+
+    # Supabase audit tier
+    supabase: Any = None
+    supabase_bucket: str | None = None
+
+    # App-level start time
+    start_time: float | None = None
 
 
 state = _AppState()
@@ -199,32 +211,54 @@ async def init_db() -> None:
         logger.critical("mongo_unavailable_degraded_mode")
         state.db_available = False
         return
-    temp_client = None
-    try:
-        temp_client = AsyncIOMotorClient(MONGO_URI, serverSelectionTimeoutMS=5000)
-        await temp_client.admin.command("ping")
-        state.client = temp_client
-        state.db = state.client.NexusDB
-        state.users_col      = state.db.users
-        state.sessions_col   = state.db.conversations
-        state.reports_col    = state.db.reports
-        state.pr_reports_col = state.db.pr_reports
-        state.projects_col   = state.db.projects
-        state.db_available = True
-        logger.info("mongo_connected")
-    except Exception as e:
-        if temp_client:
-            # Motor's close() is synchronous.
-            temp_client.close()
-        logger.critical("mongo_connect_failed error=%s", e)
-        state.client = None
-        state.db = None
-        state.users_col = None
-        state.sessions_col = None
-        state.reports_col = None
-        state.pr_reports_col = None
-        state.projects_col = None
-        state.db_available = False
+
+    max_retries = 3
+    last_err: Exception | None = None
+    for attempt in range(max_retries):
+        temp_client = None
+        try:
+            temp_client = AsyncIOMotorClient(
+                MONGO_URI, serverSelectionTimeoutMS=5000,
+            )
+            await temp_client.admin.command("ping")
+
+            # Explicit DB name — `get_default_database()` raises if URI has no db.
+            try:
+                db = temp_client.get_default_database()
+            except Exception:
+                db = temp_client["NexusDB"]
+
+            state.client = temp_client
+            state.db = db
+            state.users_col      = state.db.users
+            state.sessions_col   = state.db.conversations   # legacy name preserved
+            state.reports_col    = state.db.reports
+            state.pr_reports_col = state.db.pr_reports
+            state.projects_col   = state.db.projects
+            state.db_available = True
+            logger.info("mongo_connected attempt=%d", attempt + 1)
+            return
+
+        except Exception as e:
+            last_err = e
+            if temp_client is not None:
+                with contextlib.suppress(Exception):
+                    temp_client.close()
+            logger.warning(
+                "mongodb_connection_failed attempt=%d error=%s", attempt + 1, e,
+            )
+            if attempt < max_retries - 1:
+                await asyncio.sleep(1)
+
+    logger.critical("mongodb_unavailable_all_retries_failed error=%s", last_err)
+    state.client = None
+    state.db = None
+    state.users_col = None
+    state.sessions_col = None
+    state.reports_col = None
+    state.pr_reports_col = None
+    state.projects_col = None
+    state.db_available = False
 
 
 async def init_qstash() -> None:
@@ -246,6 +280,7 @@ async def init_qstash() -> None:
             return
         r.raise_for_status()
         logger.info("qstash_configured")
+        return
     except httpx.ConnectError as e:
         logger.error("qstash_connect_failed error=%s", e)
     except httpx.TimeoutException:
@@ -257,8 +292,12 @@ async def init_qstash() -> None:
         logger.error("qstash_unexpected_error error=%s", e)
 
 
-# ── Public surface ───────────────────────────────────────────────────────────
+# Backward-compat alias — some legacy modules import `app_state`.
+app_state = state
+
 __all__ = [
+    "app_state",
+    "state",
     "RateLimitExceeded",
     "_rate_limit_exceeded_handler",
     "delete_redis_cache",

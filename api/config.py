@@ -2,7 +2,7 @@
 """
 AXELR API configuration.
 ========================
-Single source of truth for every env var, static model list, Stripe catalog,
+Single source of truth for every env var, static model list,
 and the shared HTTP client. Imported by every other `api/*` module and by
 the `app.py` warhead.
 
@@ -48,10 +48,10 @@ logger = logging.getLogger("axelr")
 
 GOOGLE_CLIENT_ID = (
     os.getenv("GOOGLE_CLIENT_ID")
-    or "474929925590-kfpurq4aou35pkscf6gbr963vf4hfa7g.apps.googleusercontent.com"
+    or ""
 ).strip()
 
-ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "shanh1346@gmail.com")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "")
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", 587))
 SMTP_USER = os.getenv("SMTP_USER")
@@ -75,6 +75,13 @@ if "redis://" in _upstash_raw:
 GROQ_API_KEY          = (os.getenv("GROQ_API_KEY") or "").strip()
 CLOUDFLARE_API_KEY    = (os.getenv("CLOUDFLARE_API_KEY") or "").strip()
 CLOUDFLARE_ACCOUNT_ID = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+# ── Cloudflare R2 / KV (required by api/integrations.py) ─────────────────────
+CLOUDFLARE_R2_ACCESS_KEY_ID     = (os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID") or "").strip()
+CLOUDFLARE_R2_SECRET_ACCESS_KEY = (os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY") or "").strip()
+CLOUDFLARE_R2_BUCKET            = (os.getenv("CLOUDFLARE_R2_BUCKET") or "").strip()
+CLOUDFLARE_KV_NAMESPACE_ID      = (os.getenv("CLOUDFLARE_KV_NAMESPACE_ID") or "").strip()
+
+
 OPENROUTER_API_KEY    = (os.getenv("OPENROUTER_API_KEY") or "").strip()
 HF_API_KEY            = (os.getenv("HUGGINGFACE_API_KEY") or "").strip()
 GEMINI_API_KEY        = (os.getenv("GEMINI_API_KEY") or "").strip()
@@ -144,43 +151,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
 SECRET_KEY = (os.getenv("JWT_SECRET") or "").strip()
 
 
-# ── Stripe ───────────────────────────────────────────────────────────────────
 
-STRIPE_SECRET_KEY     = os.getenv("STRIPE_SECRET_KEY", "").strip()
-STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
-STRIPE_SUCCESS_URL    = os.getenv("STRIPE_SUCCESS_URL", "https://axelr.in/?billing=success")
-STRIPE_CANCEL_URL     = os.getenv("STRIPE_CANCEL_URL", "https://axelr.in/?billing=cancelled")
-STRIPE_PORTAL_RETURN  = os.getenv("STRIPE_PORTAL_RETURN_URL", "https://axelr.in/?billing=portal_return")
-STRIPE_TRIAL_DAYS     = max(0, int(os.getenv("STRIPE_TRIAL_DAYS", "0")))
-
-
-# ── Stripe catalog (env-driven; no hardcoded prices in source) ──
-
-def _price_map(env_key: str) -> dict:
-    raw = (os.getenv(env_key) or "").strip()
-    if not raw:
-        return {}
-    try:
-        obj = _json.loads(raw)
-        return obj if isinstance(obj, dict) else {}
-    except Exception:
-        logger.warning("stripe_price_map_invalid key=%s", env_key)
-        return {}
-
-STRIPE_PRICE_CATALOG: dict = _price_map("STRIPE_PRICE_CATALOG")
-STRIPE_PRICE_AMOUNTS: dict = _price_map("STRIPE_PRICE_AMOUNTS")
-
-TIER_LABELS: dict[tuple[str, str], str] = {
-    ("pro",      "full"):   "Axelr Pro — Full Access",
-    ("pro",      "data"):   "Axelr Pro — Data Workspace",
-    ("pro",      "design"): "Axelr Pro — Design Workspace",
-    ("business", "full"):   "Axelr Business — Full Access",
-    ("business", "data"):   "Axelr Business — Data Workspace",
-    ("business", "design"): "Axelr Business — Design Workspace",
-}
-VALID_TIERS    = ("pro", "business")
-VALID_SUBTIERS = ("full", "data", "design")
-VALID_PERIODS  = ("monthly", "annual")
 
 
 # ── Feature flags ────────────────────────────────────────────────────────────
@@ -263,32 +234,46 @@ WORKSPACE_LLM_CONFIG = {
 # guard below logs a warning at import time if the two diverge, so nothing
 # silently enforces the wrong value.
 
-RATE_LIMITS: dict[str, int] = {"free": 2, "pro": 5, "business": 8}
+# Canonical values — MUST match `limits.TIERS`. Kept here for legacy imports.
+RATE_LIMITS: dict[str, int] = {
+    "guest": 3, "free": 3, "pro": 30, "business": 60, "enterprise": 500,
+}
 
 
-def _reconcile_rate_limits() -> None:
-    """Best-effort: warn if RATE_LIMITS drifted from rate_limiter.TIER_LIMITS."""
-    try:
-        from rate_limiter import TIER_LIMITS  # type: ignore
-    except Exception:
-        return
-    if not isinstance(TIER_LIMITS, dict):
-        return
-    for k, v in RATE_LIMITS.items():
-        if k in TIER_LIMITS and TIER_LIMITS[k] != v:
-            logger.warning(
-                "RATE_LIMITS drift: config=%s rate_limiter=%s for tier=%s — "
-                "config value is deprecated; the rate_limiter value is enforced.",
-                v, TIER_LIMITS[k], k,
-            )
 
-
-_reconcile_rate_limits()
 
 # ── Supabase ─────────────────────────────────────────────────────────────────
 SUPABASE_URL    = (os.getenv("SUPABASE_URL") or "").rstrip("/")
 SUPABASE_KEY    = (os.getenv("SUPABASE_SERVICE_KEY") or "").strip()
 SUPABASE_BUCKET = os.getenv("SUPABASE_BUCKET", "axelr-uploads")
+
+# ── PayPal payment processing ────────────────────────────────────────────────
+PAYPAL_CLIENT_ID     = (os.getenv("PAYPAL_CLIENT_ID") or "").strip()
+PAYPAL_CLIENT_SECRET = (os.getenv("PAYPAL_CLIENT_SECRET") or "").strip()
+PAYPAL_API_BASE      = os.getenv("PAYPAL_API_BASE", "https://api-m.paypal.com").strip()  # Use sandbox for testing: https://api-m.sandbox.paypal.com
+PAYPAL_WEBHOOK_ID    = (os.getenv("PAYPAL_WEBHOOK_ID") or "").strip()
+PAYPAL_WEBHOOK_SECRET = (os.getenv("PAYPAL_WEBHOOK_SECRET") or "").strip()
+
+TIER_LABELS: dict[tuple[str, str], str] = {
+    ("pro", "full"):        "Axelr Pro — Full Access",
+    ("pro", "data"):        "Axelr Pro — Data Workspace",
+    ("pro", "design"):      "Axelr Pro — Design Workspace",
+    ("business", "full"):   "Axelr Business — Full Access",
+    ("business", "data"):   "Axelr Business — Data Workspace",
+    ("business", "design"): "Axelr Business — Design Workspace",
+}
+VALID_TIERS    = ("pro", "business")
+VALID_SUBTIERS = ("full", "data", "design")
+VALID_PERIODS  = ("monthly", "annual")
+
+# ── Nebius (restored) ────────────────────────────────────────────────────────
+NEBIUS_API_KEY = (os.getenv("NEBIUS_API_KEY") or "").strip()
+NEBIUS_MODELS  = [m.strip() for m in os.getenv(
+    "NEBIUS_MODELS", "llama3-70b-instruct,mistral-large-2").split(",") if m.strip()]
+
+# ── Vultr (restored) ─────────────────────────────────────────────────────────
+VULTR_API_KEY  = (os.getenv("VULTR_API_KEY") or "").strip()
+VULTR_API_BASE = os.getenv("VULTR_API_BASE", "https://api.vultr.com/v2").strip()
 
 
 # ── Public surface ───────────────────────────────────────────────────────────
@@ -306,17 +291,13 @@ __all__ = [
     "ANYAPI_API_KEY", "MODELSCOPE_API_KEY", "OVHCLOUD_API_KEY",
     "REQUESTY_API_KEY", "MANIFEST_API_KEY", "GLAMA_API_KEY",
     "ZAI_API_KEY", "TEAMOROUTER_API_KEY",
+    "CLOUDFLARE_R2_ACCESS_KEY_ID", "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+    "CLOUDFLARE_R2_BUCKET", "CLOUDFLARE_KV_NAMESPACE_ID",
     # oauth / webauthn
     "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_REDIRECT_URI",
     "RP_ID", "RP_NAME", "ORIGIN",
     # jwt
     "ALGORITHM", "ACCESS_TOKEN_EXPIRE_MINUTES", "SECRET_KEY",
-    # stripe
-    "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
-    "STRIPE_SUCCESS_URL", "STRIPE_CANCEL_URL", "STRIPE_PORTAL_RETURN",
-    "STRIPE_TRIAL_DAYS",
-    "STRIPE_PRICE_CATALOG", "STRIPE_PRICE_AMOUNTS",
-    "TIER_LABELS", "VALID_TIERS", "VALID_SUBTIERS", "VALID_PERIODS",
     # flags
     "ENABLE_INTENT_CLASSIFIER", "ENABLE_CONTEXT_REGISTRY", "ENABLE_CRITIC",
     "ENABLE_SELF_HEAL", "ENABLE_BLAST_RADIUS", "ENABLE_PR_DEFENSE",
@@ -343,4 +324,10 @@ __all__ = [
     "get_http_client",
     # supabase
     "SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_BUCKET",
+    
+    "TIER_LABELS", "VALID_TIERS", "VALID_SUBTIERS", "VALID_PERIODS",
+    # nebius
+    "NEBIUS_API_KEY", "NEBIUS_MODELS",
+    # vultr
+    "VULTR_API_KEY", "VULTR_API_BASE",
 ]

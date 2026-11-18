@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # core/hardening.py
 """
 AXELR — Output Hardening (pruning · hyperparams · AST · task-split · telemetry)
@@ -495,70 +494,7 @@ def audit() -> dict[str, Any]:
         "task_split": True,
         "telemetry_slots": _SLOT_SIZE,
         "telemetry_buckets": len(RING._rings),
-=======
-# core/hardening.py
-"""
-AXELR — Output Hardening (pruning · hyperparams · AST · task-split · telemetry)
-================================================================================
-Five orthogonal, zero-cost primitives that raise quality without touching
-the provider layer. Previously `hyperparams.py`, `ast_repair.py`,
-`task_split.py`, `provider_telemetry.py` — merged so every "output cleanup"
-concern lives in one auditable file.
-
-    §1  prune_system       strip filler/hedges from prose (keeps code)
-    §2  derive/payload_extras  complexity → Top-P / penalties
-    §3  repair             deterministic AST/JSON fenced-block repair
-    §4  decompose/race_tasks  split multi-part prompts, parallel-race them
-    §5  RING               short-window provider health ring
-
-Every function is deterministic, pure-stdlib, and never raises.
-"""
-from __future__ import annotations
-
-import ast
-import asyncio
-import json
-import logging
-import re
-import threading
-import time
-from collections import deque
-from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
-
-logger = logging.getLogger("axelr.hardening")
-
-__all__ = [
-    # §1 pruning
-    "prune_system",
-    # §2 hyperparams
-    "Hyperparams", "derive", "payload_extras",
-    # §3 repair
-    "ast_repair",
-    # §4 task split
-    "decompose", "race_tasks", "is_decomposable",
-    # §5 telemetry
-    "RING", "TelemetryRing", "ProviderEvent",
-    # audit
-    "audit",
-]
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §1 — Prompt pruning
-# ═══════════════════════════════════════════════════════════════════════════
-_FENCE_RE = re.compile(r"```[\s\S]*?```")
-_PROSE_FILLER_RE = re.compile(
-    r"\b(?:please|kindly|just|really|very|actually|basically|simply|"
-    r"maybe|perhaps|you know|like|literally|honestly|frankly|"
-    r"if you don'?t mind|if possible|when you can|at your earliest)\b", re.I)
-_HEDGE_RE = re.compile(
-    r"\b(?:i think|i believe|it seems|it appears|possibly|probably|"
-    r"might be|may be|could be|sort of|kind of|more or less)\b", re.I)
-_INTENSIFIER_RE = re.compile(
-    r"\b(?:very|extremely|incredibly|absolutely|totally|completely|"
-    r"utterly|highly|deeply|strongly)\s+", re.I)
-_MULTISPACE_RE = re.compile(r"[ \t]{2,}")
+    }
 _MULTINL_RE = re.compile(r"\n{3,}")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:!?])")
 
@@ -992,5 +928,4 @@ def audit() -> dict[str, Any]:
         "task_split": True,
         "telemetry_slots": _SLOT_SIZE,
         "telemetry_buckets": len(RING._rings),
->>>>>>> 79d9e927692298188bf012e464b8c80c2d251657
     }

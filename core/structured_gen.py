@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # core/structured_gen.py
 """
 AXELR — Structured Generation Layer (routing · grammar · verification)
@@ -492,42 +491,7 @@ def verify(
         logger.info("verifier_shadow would_fail kind=%s reason=%s", kind, reason)
         return Verdict(True, f"shadow:{reason}", kind, details=details)
 
-=======
-# core/structured_gen.py
-"""
-AXELR — Structured Generation Layer (routing · grammar · verification)
-========================================================================
-Three primitives that turn a general-purpose LLM call into a *verifiable*
-structured-output call. Previously split across `task_router_v2.py`,
-`grammar_engine.py`, and `local_verifier.py`; merged because a change to
-what "json_schema-verifiable" *means* must touch exactly one file.
-
-    §1  Task Router      classify(prompt, ...) -> RouteDecision
-    §2  Grammar Engine   compile_schema(schema) -> GBNF path
-    §3  Local Verifier   verify(text, kind=...) -> Verdict
-
-Every function is deterministic, bounded, and never raises. Consumed by
-`core.elite_orchestrator.hedge_wrap` and `api._boot._install_local_router`.
-
-Env gates
----------
-  AXELR_LOCAL_ROUTER  = off | shadow | on   (default off)
-  AXELR_LOCAL_VERIFY  = off | shadow | on   (default off)
-  AXELR_GRAMMAR_DIR   = ./grammars
-"""
-from __future__ import annotations
-
-import ast
-import hashlib
-import json
-import logging
-import os
-import re
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
-
-logger = logging.getLogger("axelr.structured_gen")
+    return Verdict(passed, reason, kind, details=details)
 
 __all__ = [
     # §1 Router
@@ -537,7 +501,6 @@ __all__ = [
     # §3 Verifier
     "verify", "Verdict", "VerifierKind",
 ]
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 # §1 — Task Router
@@ -949,5 +912,4 @@ def verify(
         logger.info("verifier_shadow would_fail kind=%s reason=%s", kind, reason)
         return Verdict(True, f"shadow:{reason}", kind, details=details)
 
->>>>>>> 79d9e927692298188bf012e464b8c80c2d251657
     return Verdict(passed, reason, kind, details=details)

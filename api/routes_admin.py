@@ -1,3 +1,4 @@
+
 # api/routes_admin.py
 """AXELR — Admin, user profile, history, reports.
 ==============================================
@@ -17,7 +18,7 @@ from pydantic import BaseModel
 
 from .auth import get_current_user
 from .config import ADMIN_EMAIL
-from .middleware import validate_all_providers
+from .lifecycle import validate_all_providers
 from .providers import (
     PROVIDER_CHAIN,
     PROVIDER_FUNC_MAP,
@@ -179,8 +180,6 @@ async def get_profile(user: dict = Depends(get_current_user)):
         },
         "isAdmin": user.get("isAdmin", False),
         "email": user.get("email"),
-        "stripeCustomerId": user.get("stripeCustomerId"),
-        "stripeSubscriptionId": user.get("stripeSubscriptionId"),
         "puter_enabled": user.get("puter_enabled", False),
         "preferences": user.get("preferences", {}),
     }
@@ -253,6 +252,214 @@ async def toggle_puter(data: PuterToggle, user: dict = Depends(get_current_user)
         {"_id": user["_id"]}, {"$set": {"puter_enabled": data.enabled}},
     )
     return {"success": True, "puter_enabled": data.enabled}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Fraud & ban management (admin only)
+# ═══════════════════════════════════════════════════════════════════════════
+@router.get("/api/admin/fraud/fingerprints")
+async def list_banned_fingerprints(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    banned = await state.users_col.find({"banned": True}).to_list(length=100)
+    return {
+        "banned": [{
+            "email": u.get("email"),
+            "fingerprint": u.get("fingerprint"),
+            "ip": u.get("last_ip"),
+            "banned_at": u.get("banned_at")
+        } for u in banned]
+    }
+
+
+@router.get("/api/admin/fraud/banned")
+async def list_banned_users(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    banned = await state.users_col.find({"banned": True}).to_list(length=100)
+    return {
+        "users": [{
+            "_id": str(u["_id"]),
+            "email": u["email"],
+            "fingerprint": u.get("fingerprint"),
+            "banned_at": u.get("banned_at")
+        } for u in banned]
+    }
+
+
+@router.post("/api/admin/fraud/ban/{fingerprint}")
+async def ban_by_fingerprint(fingerprint: str, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    result = await state.users_col.update_many(
+        {"fingerprint": fingerprint},
+        {"$set": {"banned": True, "banned_at": datetime.utcnow()}}
+    )
+    return {"success": True, "banned_users": result.modified_count}
+
+
+@router.post("/api/admin/fraud/unban/{fingerprint}")
+async def unban_by_fingerprint(fingerprint: str, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    result = await state.users_col.update_many(
+        {"fingerprint": fingerprint},
+        {"$set": {"banned": False, "unbanned_at": datetime.utcnow()}}
+    )
+    return {"success": True, "unbanned_users": result.modified_count}
+
+
+@router.get("/api/admin/fraud/ip/{ip}")
+async def get_users_by_ip(ip: str, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    users = await state.users_col.find({"last_ip": ip}).to_list(length=50)
+    return {
+        "ip": ip,
+        "users": [{
+            "_id": str(u["_id"]),
+            "email": u["email"],
+            "fingerprint": u.get("fingerprint"),
+            "created_at": u.get("created_at")
+        } for u in users]
+    }
+
+
+@router.get("/api/admin/fraud/metrics")
+async def get_fraud_metrics(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    total_banned = await state.users_col.count_documents({"banned": True})
+    unique_fingerprints = len(await state.users_col.distinct("fingerprint", {"banned": True}))
+    return {
+        "total_banned_users": total_banned,
+        "unique_banned_fingerprints": unique_fingerprints
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Tier management (admin only)
+# ═══════════════════════════════════════════════════════════════════════════
+class GrantTierRequest(BaseModel):
+    user_id: str
+    tier: str
+    period: str = "monthly"
+
+
+@router.post("/api/admin/users/grant-tier")
+async def grant_tier_to_user(data: GrantTierRequest, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    
+    from .config import VALID_TIERS, VALID_PERIODS
+    if data.tier not in VALID_TIERS or data.period not in VALID_PERIODS:
+        raise HTTPException(400, "Invalid tier or period")
+    
+    ObjectId = get_object_id()
+    if not ObjectId or not ObjectId.is_valid(data.user_id):
+        raise HTTPException(400, "Invalid user ID")
+    
+    result = await state.users_col.update_one(
+        {"_id": ObjectId(data.user_id)},
+        {"$set": {"tier": data.tier, "billing_period": data.period, "tier_granted_at": datetime.utcnow()}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(404, "User not found")
+    return {"success": True, "tier": data.tier, "period": data.period}
+
+
+class SwitchViewTierRequest(BaseModel):
+    user_id: str
+    view_tier: str
+
+
+@router.post("/api/admin/users/switch-view-tier")
+async def switch_user_view_tier(data: SwitchViewTierRequest, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    
+    ObjectId = get_object_id()
+    if not ObjectId or not ObjectId.is_valid(data.user_id):
+        raise HTTPException(400, "Invalid user ID")
+    
+    result = await state.users_col.update_one(
+        {"_id": ObjectId(data.user_id)},
+        {"$set": {"view_tier": data.view_tier}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(404, "User not found")
+    return {"success": True, "view_tier": data.view_tier}
+
+
+@router.get("/api/admin/users/list")
+async def list_all_users(page: int = 1, limit: int = 50, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    
+    skip = (page - 1) * limit
+    total = await state.users_col.count_documents({})
+    cursor = state.users_col.find({}).skip(skip).limit(limit).sort("createdAt", -1)
+    users = await cursor.to_list(length=limit)
+    
+    return {
+        "success": True,
+        "users": [{
+            "_id": str(u["_id"]),
+            "email": u["email"],
+            "tier": u.get("tier"),
+            "is_admin": u.get("is_admin", False),
+            "banned": u.get("banned", False),
+            "created_at": u.get("createdAt"),
+            "last_ip": u.get("last_ip")
+        } for u in users],
+        "pagination": {
+            "page": page, "limit": limit, "total": total,
+            "pages": (total + limit - 1) // limit
+        }
+    }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Founder tier seeding
+# ═══════════════════════════════════════════════════════════════════════════
+async def _seed_founder_tiers() -> None:
+    """Seed founder tier to admin user on startup."""
+    if not state.db_available or not state.users_col:
+        logger.warning("founder_seed_skipped database not available")
+        return
+    
+    admin_email = ADMIN_EMAIL
+    if not admin_email:
+        logger.warning("founder_seed_skipped ADMIN_EMAIL not configured")
+        return
+    
+    # Update admin user to have founder tier if not already set
+    result = await state.users_col.update_one(
+        {"email": admin_email},
+        {"$setOnInsert": {
+            "email": admin_email,
+            "tier": "founder",
+            "is_admin": True,
+            "createdAt": datetime.utcnow(),
+            "founder_seeded": True
+        }},
+        upsert=True
+    )
+    if result.upserted_id:
+        logger.info("founder_user_created email=%s", admin_email)
+    elif result.modified_count > 0:
+        logger.info("founder_tier_updated email=%s", admin_email)
+    else:
+        logger.debug("founder_user_already_exists email=%s", admin_email)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -428,6 +635,206 @@ async def create_report(data: ReportCreate, user: dict = Depends(get_current_use
     }
     await state.reports_col.insert_one(report)
     return {"success": True}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Tier management (restored)
+# ═══════════════════════════════════════════════════════════════════════════
+class GrantTierRequest(BaseModel):
+    email: str
+    tier: str
+    sub_tier: str | None = "full"
+    reason: str | None = None
+    expires_at: str | None = None
+
+
+class SwitchViewTierRequest(BaseModel):
+    tier: str
+
+
+_VALID_TIERS = ("free", "pro", "business", "enterprise")
+
+
+@router.post("/api/admin/users/grant-tier")
+async def grant_tier_to_user(data: GrantTierRequest,
+                             user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    if data.tier not in _VALID_TIERS:
+        raise HTTPException(400, f"Invalid tier; must be one of {_VALID_TIERS}")
+    target = await state.users_col.find_one({"email": data.email})
+    if not target:
+        raise HTTPException(404, "User not found")
+    update_data = {
+        "tier": data.tier,
+        "subTier": data.sub_tier or "full",
+        "manually_provisioned": True,
+        "provisioned_by": user["email"],
+        "provisioned_at": datetime.utcnow().isoformat(),
+        "provision_reason": data.reason or "Manual admin provisioning",
+    }
+    if data.expires_at:
+        update_data["tier_expires_at"] = data.expires_at
+    await state.users_col.update_one({"_id": target["_id"]}, {"$set": update_data})
+    logger.info("admin_grant_tier admin=%s target=%s tier=%s",
+                user["email"], data.email, data.tier)
+    return {"success": True, "user": {"email": data.email, "tier": data.tier,
+                                       "sub_tier": data.sub_tier}}
+
+
+@router.post("/api/admin/switch-view-tier")
+async def switch_view_tier(data: SwitchViewTierRequest,
+                            user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if data.tier not in _VALID_TIERS:
+        raise HTTPException(400, f"Invalid tier; must be one of {_VALID_TIERS}")
+    await state.users_col.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"preview_tier": data.tier,
+                  "preview_tier_set_at": datetime.utcnow().isoformat()}},
+    )
+    return {"success": True, "preview_tier": data.tier}
+
+
+@router.get("/api/admin/users/list")
+async def list_managed_users(managed_only: bool = False,
+                              user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    if not state.db_available:
+        raise HTTPException(503, "Database unavailable")
+    query = {"manually_provisioned": True} if managed_only else {}
+    projection = {"email": 1, "tier": 1, "subTier": 1,
+                  "provisioned_by": 1, "provisioned_at": 1,
+                  "tier_expires_at": 1, "provision_reason": 1}
+    cursor = state.users_col.find(query, projection).limit(100)
+    out: list[dict] = []
+    async for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        out.append(doc)
+    return {"users": out, "count": len(out)}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Fraud admin (restored — requires Cloudflare KV config)
+# ═══════════════════════════════════════════════════════════════════════════
+def _kv_ns():
+    from .config import CLOUDFLARE_KV_NAMESPACE_ID
+    if not CLOUDFLARE_KV_NAMESPACE_ID:
+        raise HTTPException(503, "KV not configured")
+    from .integrations import get_kv_client
+    return get_kv_client(), CLOUDFLARE_KV_NAMESPACE_ID
+
+
+@router.get("/api/admin/fraud/fingerprints")
+async def list_fingerprints(
+    limit: int = 20, offset: int = 0,
+    user: dict = Depends(get_current_user),
+):
+    _require_admin(user)
+    try:
+        from .fraud_detection import get_fingerprint_data
+        kv, ns = _kv_ns()
+        keys = kv.workers.kv.namespaces.keys.list(
+            namespace_id=ns, prefix="fp:", limit=limit + offset,
+        )
+        all_keys = keys.get("keys", [])
+        fingerprints = []
+        for key in all_keys[offset:offset + limit]:
+            try:
+                d = await get_fingerprint_data(kv, ns, key["name"][3:])
+                fingerprints.append({
+                    "fingerprint_id": d.fingerprint[:16],
+                    "risk_score": d.risk_score,
+                    "is_banned": d.is_banned,
+                    "account_count": len(d.associated_user_ids),
+                })
+            except Exception:
+                continue
+        return {"total": len(all_keys), "fingerprints": fingerprints}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("fingerprints_failed error=%s", e)
+        raise HTTPException(500, "Failed to retrieve fingerprints")
+
+
+@router.get("/api/admin/fraud/banned")
+async def list_banned(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    from .fraud_detection import get_fingerprint_data
+    kv, ns = _kv_ns()
+    banned: list[dict] = []
+    keys = kv.workers.kv.namespaces.keys.list(namespace_id=ns, prefix="fp:")
+    for key in keys.get("keys", []):
+        try:
+            d = await get_fingerprint_data(kv, ns, key["name"][3:])
+            if d.is_banned and d.ban_expires_at:
+                banned.append({
+                    "fingerprint_id": d.fingerprint[:16],
+                    "risk_score": d.risk_score,
+                    "ban_expires": d.ban_expires_at.isoformat(),
+                })
+        except Exception:
+            continue
+    return {"count": len(banned), "banned_fingerprints": banned}
+
+
+@router.post("/api/admin/fraud/unban/{fingerprint}")
+async def unban_fp(fingerprint: str, user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    from .fraud_detection import get_fingerprint_data, save_fingerprint_data
+    kv, ns = _kv_ns()
+    d = await get_fingerprint_data(kv, ns, fingerprint)
+    d.is_banned = False
+    d.ban_expires_at = None
+    d.risk_score = max(0, d.risk_score - 30)
+    await save_fingerprint_data(kv, ns, d)
+    return {"status": "success"}
+
+
+@router.post("/api/admin/fraud/ban/{fingerprint}")
+async def ban_fp(fingerprint: str, duration_hours: int = 168,
+                 user: dict = Depends(get_current_user)):
+    from datetime import timedelta
+    _require_admin(user)
+    from .fraud_detection import get_fingerprint_data, save_fingerprint_data
+    kv, ns = _kv_ns()
+    d = await get_fingerprint_data(kv, ns, fingerprint)
+    d.is_banned = True
+    d.ban_expires_at = datetime.utcnow() + timedelta(hours=duration_hours)
+    d.risk_score = 100
+    await save_fingerprint_data(kv, ns, d)
+    return {"status": "success", "ban_expires": d.ban_expires_at.isoformat()}
+
+
+@router.get("/api/admin/fraud/metrics")
+async def fraud_metrics(user: dict = Depends(get_current_user)):
+    _require_admin(user)
+    from .fraud_detection import get_fingerprint_data
+    kv, ns = _kv_ns()
+    total = banned = high = medium = accounts = 0
+    keys = kv.workers.kv.namespaces.keys.list(namespace_id=ns, prefix="fp:")
+    for key in keys.get("keys", []):
+        try:
+            d = await get_fingerprint_data(kv, ns, key["name"][3:])
+            total += 1
+            accounts += len(d.associated_user_ids)
+            if d.is_banned:
+                banned += 1
+            if d.risk_score >= 70:
+                high += 1
+            elif 40 <= d.risk_score < 70:
+                medium += 1
+        except Exception:
+            continue
+    return {
+        "total_tracked_fingerprints": total,
+        "total_associated_accounts": accounts,
+        "currently_banned": banned,
+        "high_risk_count": high,
+        "medium_risk_count": medium,
+    }
 
 
 __all__ = ["router"]

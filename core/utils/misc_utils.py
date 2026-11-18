@@ -398,4 +398,81 @@ __all__ = [
     "signal_warmup", "pacemaker_loop",
     "signal_prewarm", "cancel_prewarm", "prewarm_snapshot",
     "ErrorSignature", "detect_error", "explain",
+    "ChunkedReader",
 ]
+
+def mask_key(key: str, reveal_last: int = 4) -> str:
+    """Mask API keys to avoid exposing full secrets in logs"""
+    if not key:
+        return "none"
+    if len(key) <= reveal_last:
+        return "*" * len(key)
+    return "*" * (len(key) - reveal_last) + key[-reveal_last:]
+
+
+def ensure_json_serializable(obj):
+    """Convert any object to JSON-serializable format"""
+    import json
+    from datetime import datetime
+    if isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if isinstance(obj, (list, tuple)):
+        return [ensure_json_serializable(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: ensure_json_serializable(v) for k, v in obj.items()}
+    return str(obj)
+
+
+def temp_env(**kwargs):
+    """Temporarily set environment variables"""
+    import os
+    original = {}
+    for k, v in kwargs.items():
+        if k in os.environ:
+            original[k] = os.environ[k]
+        os.environ[k] = v
+    yield
+    # Restore original values
+    for k, v in kwargs.items():
+        if k in original:
+            os.environ[k] = original[k]
+        else:
+            del os.environ[k]
+
+
+def generate_instance_id() -> str:
+    """Generate a unique instance ID for cloud resources"""
+    import uuid
+    return f"axelr-{uuid.uuid4().hex[:12]}"
+
+
+def validate_config(config: dict, required_keys: list[str]) -> tuple[bool, list[str]]:
+    """Validate that all required configuration keys are present"""
+    missing = []
+    for key in required_keys:
+        if key not in config or not config[key]:
+            missing.append(key)
+    return len(missing) == 0, missing
+
+
+class ChunkedReader:
+    """Helper class to read chunks from async stream"""
+    def __init__(self, stream):
+        self.stream = stream
+        self.buffer = b""
+        
+    async def read(self, size: int = -1) -> bytes:
+        while len(self.buffer) < size or size == -1:
+            chunk = await self.stream.__anext__()
+            if not chunk:
+                break
+            self.buffer += chunk
+        if size == -1:
+            result = self.buffer
+            self.buffer = b""
+        else:
+            result = self.buffer[:size]
+            self.buffer = self.buffer[size:]
+        return result

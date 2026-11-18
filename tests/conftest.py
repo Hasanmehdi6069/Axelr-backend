@@ -42,8 +42,17 @@ os.environ.setdefault("AXELR_LOCAL_VERIFY", "on")
 os.environ.setdefault("AXELR_CHAOS_ENABLED", "false")
 
 _ROOT = Path(__file__).resolve().parent.parent
+_SOVEREIGN_ENGINE = _ROOT / "core" / "axelr-sovereign.engine"
+_HACKATHONS_DIR = _ROOT / "hackathons"
+_BHARAT_AGENT_DIR = _HACKATHONS_DIR / "axelr_bharat_civic_agent"
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
+if str(_SOVEREIGN_ENGINE) not in sys.path:
+    sys.path.insert(0, str(_SOVEREIGN_ENGINE))
+if str(_HACKATHONS_DIR) not in sys.path:
+    sys.path.insert(0, str(_HACKATHONS_DIR))
+if str(_BHARAT_AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(_BHARAT_AGENT_DIR))
 
 
 # ─── Markers ─────────────────────────────────────────────────────────────────
@@ -254,3 +263,39 @@ def sse_parse():
         except Exception:
             return event, {"_raw": raw}
     return _parse
+    # ── Core scope fixtures ────────────────────────────────────────────────────
+
+@pytest.fixture
+def tmp_consent_dir(tmp_path):
+    """Isolated consent store dir per test."""
+    return tmp_path / "consent"
+
+
+@pytest.fixture
+def clear_caches():
+    """Reset all singletons/LRUs that can leak state across tests."""
+    from core import cache, token_governor, memory
+    for name in ("SemanticCache", "BM25Cache"):
+        cls = getattr(cache, name, None)
+        if cls and hasattr(cls, "_reset_for_tests"):
+            cls._reset_for_tests()
+    yield
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "perf: slow wall-clock performance tests (skipped by default)"
+    )
+    config.addinivalue_line(
+        "markers", "stress: sustained load tests (skipped by default)"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    skip_perf = not config.getoption("-m") or "perf" not in config.getoption("-m")
+    skip_stress = not config.getoption("-m") or "stress" not in config.getoption("-m")
+    for item in items:
+        if skip_perf and "perf" in item.keywords:
+            item.add_marker(pytest.mark.skip(reason="perf test — run with -m perf"))
+        if skip_stress and "stress" in item.keywords:
+            item.add_marker(pytest.mark.skip(reason="stress test — run with -m stress"))

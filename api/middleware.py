@@ -30,11 +30,12 @@ from prometheus_client import REGISTRY, Counter
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response as _StarletteResponse
 
-from .lifespan import (
+from .lifecycle import (
     background_health_check,
     pr_defense_cleanup,
     validate_all_providers,
 )
+from .limits import rate_limit_middleware
 from .state import (
     RateLimitExceeded,
     _rate_limit_exceeded_handler,
@@ -263,14 +264,14 @@ async def security_headers_middleware(request: Request, call_next):
             "default-src 'self'; "
             "script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com "
             "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com "
-            "'unsafe-inline' https://js.stripe.com; "
+            "'unsafe-inline'; "
             "style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; "
             "font-src 'self' https://fonts.gstatic.com data:; "
             "img-src 'self' data: blob:; "
             "connect-src 'self' https://axelr-backend.onrender.com "
-            "https://api.puter.com https://api.stripe.com; "
+            "https://api.puter.com; "
             "worker-src 'self' blob:; "
-            "frame-src 'self' https://accounts.google.com https://hooks.stripe.com; "
+            "frame-src 'self' https://accounts.google.com; "
             "object-src 'none'; base-uri 'self'; form-action 'self'; "
             "upgrade-insecure-requests"
         )
@@ -293,7 +294,7 @@ async def security_headers_middleware(request: Request, call_next):
     # frontend/twin/ will throw at worker boot.
     #
     # COEP `credentialless` is chosen over `require-corp` so that the
-    # Google Fonts / jsDelivr / Stripe resources the CSP allows do not
+    # Google Fonts / jsDelivr resources the CSP allows do not
     # need to opt into CORS on our behalf.
     response.headers["Cross-Origin-Opener-Policy"]   = "same-origin"
     response.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
@@ -445,11 +446,7 @@ def register_middleware(app: FastAPI, allowed_origins: list[str]) -> None:
     app.middleware("http")(body_size_guard)
     app.middleware("http")(monitor_safety_net)
     # ── Rate limiter: Redis-Lua RPM/RPD/TPM enforcement ────────────────
-    try:
-        from .rate_limiter import rate_limit_middleware
-        app.middleware("http")(rate_limit_middleware)
-    except Exception:
-        pass
+    app.middleware("http")(rate_limit_middleware)
     # ── Memory tuner: per-request gc.collect(1) + malloc_trim(0) ────────
     try:
         from .memory_tuner import trim_middleware

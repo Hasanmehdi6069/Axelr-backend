@@ -1,244 +1,229 @@
-"""Merged runtime services: audit, quota, streaming caps (v1.5).
+"""_runtime — runtime services + primitive re-exports.
 
-Adds: CrossRequestCache, CircuitBreaker.
-Preserves: merkle_root, crc32, conformance_score, bitemporal, QuotaTracker,
-TokenCaps, PositionWatermark.
+Expanded from a shim into a substantive module: primitives remain
+re-exported for backward compatibility, and runtime-specific services
+(metrics, rate limit, memory budget, snapshot) live here.
 """
 from __future__ import annotations
 
-import gc
-import hashlib
-import sys
 import threading
 import time
-import zlib
-from collections import OrderedDict
-from datetime import datetime, timezone
-from typing import Callable, Optional, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
 
-from .schemas import QuotaExceededError, SchemaViolationError, VerifiedPayload
-
-
-def intern_str(s: str) -> str:
-    return sys.intern(s) if isinstance(s, str) else s
+from .primitives import (  # noqa: F401 — re-exports
+    build_audit, conformance_score, bitemporal_stamp,
+    QuotaTracker, TokenCaps, intern_str, CircuitBreaker,
+    CrossRequestCache, PositionWatermark, merkle_root, crc32_payload,
+)
 
 
-def freeze_gc_after_warmup() -> int:
-    gc.collect()
-    return gc.freeze()
-
-
-def _sha(b: bytes) -> bytes:
-    return hashlib.sha256(b).digest()
-
-
-def merkle_root(leaves: Sequence[bytes]) -> str:
-    if not leaves:
-        return _sha(b"").hex()
-    level = [_sha(l) for l in leaves]
-    while len(level) > 1:
-        if len(level) % 2:
-            level.append(level[-1])
-        level = [_sha(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
-    return level[0].hex()
-
-
-def crc32_payload(leaves: Sequence[bytes]) -> int:
-    c = 0
-    for l in leaves:
-        c = zlib.crc32(l, c)
-    return c & 0xFFFFFFFF
-
-
-def conformance_score(*, verified: int, total: int, evidence_mean: float,
-                      negation_clean_ratio: float, canon_ratio: float,
-                      multi_doc_ratio: float) -> int:
-    if total <= 0:
-        return 0
-    score = (
-        (verified / total) * 40.0 +
-        min(evidence_mean, 3) / 3 * 20.0 +
-        negation_clean_ratio * 20.0 +
-        canon_ratio * 10.0 +
-        multi_doc_ratio * 10.0
-    )
-    return max(0, min(100, int(round(score))))
-
-
-def bitemporal_stamp() -> tuple:
-    now = datetime.now(timezone.utc)
-    return now.isoformat(), str(int(now.timestamp() * 1_000_000))
-
-
-def build_audit(payload: VerifiedPayload) -> tuple:
-    leaves = []
-    for c in sorted(
-        payload.claims,
-        key=lambda x: (x.field_name, x.coordinate.char_start,
-                       x.coordinate.char_end, x.value),
-    ):
-        leaves.append(
-            f"{c.field_name}\x00{c.value}\x00"
-            f"{c.coordinate.document_id}\x00{c.coordinate.chunk_id}\x00"
-            f"{c.coordinate.char_start}-{c.coordinate.char_end}".encode()
-        )
-    return merkle_root(leaves), crc32_payload(leaves)
-
-
-class QuotaTracker:
-    __slots__ = ("_lock", "_state")
+# ═══════════════════════════════════════════════════════════════════════════
+# RuntimeMetrics — thread-safe counter/histogram
+# ═══════════════════════════════════════════════════════════════════════════
+class RuntimeMetrics:
+    """Thread-safe counter + duration tracker."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._state: dict = {}
+        self._counters: Dict[str, int] = {}
+        self._durations: Dict[str, List[float]] = {}
+        self._gauges: Dict[str, float] = {}
 
-    def _current_month(self) -> str:
-        return datetime.now(timezone.utc).strftime("%Y-%m")
-
-    def check_and_consume(self, *, workspace: str, tier: str,
-                          mb_used: float, max_queries: int, max_mb: int) -> None:
+    def incr(self, key: str, n: int = 1) -> None:
         with self._lock:
-            k = (workspace, tier)
-            st = self._state.setdefault(k, {"month": None, "q": 0, "mb_x100": 0})
-            m = self._current_month()
-            if st["month"] != m:
-                st["month"] = m; st["q"] = 0; st["mb_x100"] = 0
-            if max_queries >= 0 and st["q"] + 1 > max_queries:
-                raise QuotaExceededError(
-                    f"monthly_queries exceeded for {workspace}/{tier}",
-                    {"limit": max_queries, "used": st["q"]},
-                )
-            mb_x100 = int(mb_used * 100)
-            if max_mb >= 0 and st["mb_x100"] + mb_x100 > max_mb * 100:
-                raise QuotaExceededError(
-                    f"monthly_mb exceeded for {workspace}/{tier}",
-                    {"limit": max_mb, "used_mb": st["mb_x100"] / 100},
-                )
-            st["q"] += 1
-            st["mb_x100"] += mb_x100
+            self._counters[key] = self._counters.get(key, 0) + n
 
-
-class TokenCaps:
-    __slots__ = ("_per_field", "_global")
-    def __init__(self, per_field: int = 1024, global_: int = 8192) -> None:
-        self._per_field = per_field
-        self._global = global_
-    def check_field(self, field: str, value: str) -> None:
-        if len(value) > self._per_field:
-            raise SchemaViolationError(
-                f"field '{field}' value exceeds per_field cap",
-                {"len": len(value), "cap": self._per_field},
-            )
-    def check_total(self, total: int) -> None:
-        if total > self._global:
-            raise SchemaViolationError(
-                "total claim value exceeds global cap",
-                {"total": total, "cap": self._global},
-            )
-
-
-class PositionWatermark:
-    __slots__ = ("_last",)
-    def __init__(self) -> None:
-        self._last: dict = {}
-    def advance(self, doc_id: str, chunk_id: str, start: int, end: int) -> None:
-        k = (doc_id, chunk_id)
-        prev = self._last.get(k, -1)
-        if start < prev:
-            raise SchemaViolationError(
-                "position watermark regressed",
-                {"doc": doc_id, "chunk": chunk_id, "prev": prev, "start": start},
-            )
-        self._last[k] = max(prev, end)
-
-
-class CrossRequestCache:
-    """Bounded thread-safe LRU. Shares canonicalize results across requests.
-    Safe because canonicalize is pure. Caller supplies the compute function."""
-    __slots__ = ("_lock", "_cache", "_size", "_hits", "_misses")
-
-    def __init__(self, size: int = 4096) -> None:
-        self._lock = threading.Lock()
-        self._cache: "OrderedDict[str, object]" = OrderedDict()
-        self._size = size
-        self._hits = 0
-        self._misses = 0
-
-    def get_or_compute(self, key: str, compute: Callable[[], object]) -> object:
+    def record_duration(self, key: str, seconds: float) -> None:
         with self._lock:
-            hit = self._cache.get(key)
-            if hit is not None:
-                self._cache.move_to_end(key)
-                self._hits += 1
-                return hit
-        value = compute()
-        with self._lock:
-            self._cache[key] = value
-            if len(self._cache) > self._size:
-                self._cache.popitem(last=False)
-            self._misses += 1
-        return value
+            self._durations.setdefault(key, []).append(seconds)
+            if len(self._durations[key]) > 1000:
+                self._durations[key] = self._durations[key][-500:]
 
-    def stats(self) -> dict:
+    def set_gauge(self, key: str, value: float) -> None:
         with self._lock:
+            self._gauges[key] = value
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            durations = {
+                k: {
+                    "count": len(v),
+                    "mean": sum(v) / len(v) if v else 0.0,
+                    "min": min(v) if v else 0.0,
+                    "max": max(v) if v else 0.0,
+                }
+                for k, v in self._durations.items()
+            }
             return {
-                "size": len(self._cache),
-                "capacity": self._size,
-                "hits": self._hits,
-                "misses": self._misses,
-                "hit_rate": (
-                    self._hits / max(1, self._hits + self._misses)
-                ),
+                "counters": dict(self._counters),
+                "durations": durations,
+                "gauges": dict(self._gauges),
             }
 
+    def prometheus(self) -> str:
+        snap = self.snapshot()
+        lines: List[str] = []
+        for k, v in snap["counters"].items():
+            safe = k.replace('"', '\\"')
+            lines.append(f'ahe_counter{{key="{safe}"}} {v}')
+        for k, d in snap["durations"].items():
+            safe = k.replace('"', '\\"')
+            lines.append(f'ahe_duration_seconds{{key="{safe}",agg="mean"}} {d["mean"]}')
+        for k, v in snap["gauges"].items():
+            safe = k.replace('"', '\\"')
+            lines.append(f'ahe_gauge{{key="{safe}"}} {v}')
+        return "\n".join(lines) + ("\n" if lines else "")
 
-class CircuitBreaker:
-    """Classic three-state breaker. Closed → open after N consecutive fails;
-    half-open after cooldown; closed on success. Thread-safe."""
-    __slots__ = ("_lock", "_threshold", "_cooldown_s",
-                 "_consecutive_fails", "_opened_at")
 
-    def __init__(self, threshold: int = 5, cooldown_s: float = 30.0) -> None:
+# ═══════════════════════════════════════════════════════════════════════════
+# RateLimiter — token bucket
+# ═══════════════════════════════════════════════════════════════════════════
+class RateLimiter:
+    """Token bucket. Thread-safe. Refills at `rate` tokens/sec up to `burst`."""
+
+    def __init__(self, rate: float = 10.0, burst: int = 20) -> None:
+        self.rate = rate
+        self.burst = burst
+        self._tokens = float(burst)
+        self._last = time.monotonic()
         self._lock = threading.Lock()
-        self._threshold = threshold
-        self._cooldown_s = cooldown_s
-        self._consecutive_fails = 0
-        self._opened_at: Optional[float] = None
 
-    def is_open(self) -> bool:
+    def _refill(self) -> None:
+        now = time.monotonic()
+        elapsed = now - self._last
+        self._tokens = min(self.burst, self._tokens + elapsed * self.rate)
+        self._last = now
+
+    def try_acquire(self, n: int = 1) -> bool:
         with self._lock:
-            if self._opened_at is None:
+            self._refill()
+            if self._tokens >= n:
+                self._tokens -= n
+                return True
+            return False
+
+    def tokens(self) -> float:
+        with self._lock:
+            self._refill()
+            return self._tokens
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# MemoryBudget — soft budget tracker
+# ═══════════════════════════════════════════════════════════════════════════
+@dataclass
+class MemoryBudget:
+    """Track virtual memory consumption with soft cap + warning callback."""
+
+    limit_bytes: int = 512 * 1024 * 1024
+    warn_at: float = 0.8
+    _used: int = field(default=0, repr=False)
+    _warned: bool = field(default=False, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _on_warn: Optional[Callable[[int, int], None]] = field(default=None, repr=False)
+
+    def set_callback(self, cb: Callable[[int, int], None]) -> None:
+        self._on_warn = cb
+
+    def reserve(self, n: int) -> bool:
+        with self._lock:
+            if self._used + n > self.limit_bytes:
                 return False
-            if time.monotonic() - self._opened_at > self._cooldown_s:
-                self._opened_at = None
-                self._consecutive_fails = 0
-                return False
+            self._used += n
+            if (not self._warned and self._on_warn is not None
+                    and self._used / self.limit_bytes >= self.warn_at):
+                self._warned = True
+                try:
+                    self._on_warn(self._used, self.limit_bytes)
+                except Exception:  # noqa: BLE001
+                    pass
             return True
 
-    def record_success(self) -> None:
+    def release(self, n: int) -> None:
         with self._lock:
-            self._consecutive_fails = 0
-            self._opened_at = None
+            self._used = max(0, self._used - n)
 
-    def record_failure(self) -> None:
+    def usage(self) -> float:
         with self._lock:
-            self._consecutive_fails += 1
-            if self._consecutive_fails >= self._threshold:
-                self._opened_at = time.monotonic()
+            return self._used / self.limit_bytes if self.limit_bytes else 0.0
 
-    def state(self) -> dict:
+
+# ═══════════════════════════════════════════════════════════════════════════
+# RuntimeSnapshot — coherent point-in-time state
+# ═══════════════════════════════════════════════════════════════════════════
+@dataclass
+class RuntimeSnapshot:
+    engine_version: str
+    tier_count: int
+    active_requests: int
+    queued_requests: int
+    memory_used_bytes: int
+    circuit_open: bool
+    timestamp: float
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "engine_version": self.engine_version,
+            "tier_count": self.tier_count,
+            "active_requests": self.active_requests,
+            "queued_requests": self.queued_requests,
+            "memory_used_bytes": self.memory_used_bytes,
+            "circuit_open": self.circuit_open,
+            "timestamp": self.timestamp,
+        }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# RequestQueue — bounded FIFO
+# ═══════════════════════════════════════════════════════════════════════════
+class RequestQueue:
+    """Bounded FIFO. Drops oldest on overflow (explicit, not silent)."""
+
+    def __init__(self, max_size: int = 1000) -> None:
+        from collections import deque
+        self.max_size = max_size
+        self._q: deque = deque(maxlen=max_size)
+        self._lock = threading.Lock()
+        self._dropped = 0
+
+    def push(self, item: Any) -> None:
         with self._lock:
-            return {
-                "open": self._opened_at is not None,
-                "consecutive_fails": self._consecutive_fails,
-                "threshold": self._threshold,
-                "cooldown_s": self._cooldown_s,
-            }
+            if len(self._q) == self.max_size:
+                self._dropped += 1
+            self._q.append(item)
+
+    def pop(self) -> Optional[Any]:
+        with self._lock:
+            return self._q.popleft() if self._q else None
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._q)
+
+    def dropped(self) -> int:
+        with self._lock:
+            return self._dropped
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Health aggregation
+# ═══════════════════════════════════════════════════════════════════════════
+def aggregate_health(*components: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge multiple health reports; report overall healthy iff all healthy."""
+    merged: Dict[str, Any] = {"healthy": True, "components": []}
+    for comp in components:
+        c_healthy = bool(comp.get("healthy", True))
+        merged["components"].append({"healthy": c_healthy, **comp})
+        merged["healthy"] = merged["healthy"] and c_healthy
+    return merged
 
 
 __all__ = [
-    "intern_str", "freeze_gc_after_warmup",
-    "merkle_root", "crc32_payload", "conformance_score", "bitemporal_stamp",
-    "build_audit", "QuotaTracker", "TokenCaps", "PositionWatermark",
-    "CrossRequestCache", "CircuitBreaker",
+    "build_audit", "conformance_score", "bitemporal_stamp",
+    "QuotaTracker", "TokenCaps", "intern_str", "CircuitBreaker",
+    "CrossRequestCache", "PositionWatermark", "merkle_root", "crc32_payload",
+    # v1.7 additions
+    "RuntimeMetrics", "RateLimiter", "MemoryBudget",
+    "RuntimeSnapshot", "RequestQueue", "aggregate_health",
 ]

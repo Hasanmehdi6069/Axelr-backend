@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import time
+from asyncio import Lock
 from typing import Any
 
 import structlog
@@ -34,6 +35,7 @@ from fastapi import Request
 
 from core.persistence import PERSIST
 
+from .config import get_http_client
 from .prompts import (
     PROMPT_VERSION,
     _get_system_prompt,
@@ -51,8 +53,8 @@ from .providers import (
     get_provider_order,
     record_provider_result,
 )
-from .quota import TIER_CONFIG, check_and_update_quota
-from .state import state
+from .limits import TIER_CONFIG, check_and_update_quota
+from .state import get_redis_cache, set_redis_cache, state
 
 logger = structlog.get_logger("axelr.ai_router")
 
@@ -102,6 +104,9 @@ def is_stub_response(text: str) -> bool:
     except Exception:
         return False
     return isinstance(j, dict) and bool(j.get("_stub"))
+
+
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -155,11 +160,14 @@ async def generate_with_cascade(
     session_id: str | None = None, want_elite: bool = False,
     request: Request | None = None,
 ) -> dict[str, Any]:
+    # Extract user email for unlimited access
+    user_email = user.get("email") if user else None
     cascade = getattr(state, "provider_cascade", None)
     if cascade is None:
         return await route_ai_request_parallel(
             workspace, task_type, prompt, history, files,
             max_tokens, temp, tier, user, context, request,
+            user_email=user_email,
         )
     return await cascade.generate(
         workspace=workspace, task_type=task_type, prompt=prompt,
@@ -394,6 +402,7 @@ async def route_ai_request_parallel(
     history: list[dict] | None, files: list[dict] | None,
     max_tokens: int, temp: float, tier: str,
     user: dict | None = None, context: str = "", request: Request | None = None,
+    user_email: str | None = None,
 ) -> dict[str, Any]:
     await check_and_update_quota(user, workspace, task_type)
     start = time.time()
@@ -436,7 +445,7 @@ async def route_ai_request_parallel(
     full_prompt += f"User request: {prompt}"
 
     _allowed = TIER_CONFIG.get(tier, TIER_CONFIG["free"]).get("providers", "*")
-    ranked = await get_dynamically_ranked_providers(workspace)
+    ranked = await get_dynamically_ranked_providers(workspace, user_tier=tier)
     available: list[str] = []
     for p in ranked:
         if _allowed != "*" and p not in _allowed:

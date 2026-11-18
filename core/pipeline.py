@@ -55,7 +55,7 @@ import re
 import time
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-from .utils.security_and_streaming import sanitize as _canonical_sanitize
+from .compliance import sanitize as _canonical_sanitize
 
 logger = logging.getLogger("axelr.pipeline")
 

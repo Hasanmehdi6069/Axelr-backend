@@ -1,685 +1,286 @@
-<<<<<<< HEAD
 # core/__init__.py
 """
-AXELR Core — canonical package surface
-========================================
-Single import point for every public symbol in ``core``.
+AXELR Core — Unified Import Surface
+=====================================
+Single public entry point. Every sub-module is a re-export shell; the
+implementation lives in flat files.
 
-Every submodule remains independently importable. This file exists so
-operators, tests, and downstream services can do ``from core import X``
-without tracking which historical file X lives in.
-
-Version history
----------------
-v5.0 — full consolidation pass. Merged:
-    elite_orchestrator   → orchestration
-    heartbeat            → telemetry
-    ghost_telemetry      → telemetry
-    observe              → telemetry
-    system_monitor       → resilience
-    circuit_breaker      → infra (re-exported via resilience)
-    bilingual            → compliance
-    explainer            → utils.misc_utils
-    char_cnn_matrix      → char_cnn
-    polyfill/trie/ring   → ux_input
-    context              → context_condenser + token_governor
-
-Submodules removed (do not re-add)
-----------------------------------
-    elite_orchestrator.py  — replaced by orchestration.py
-    heartbeat.py           — merged into telemetry.py
-    ghost_telemetry.py     — merged into telemetry.py
-    observe.py             — merged into telemetry.py
-    observability.py       — placeholder, superseded by telemetry.py
-    circuit_breaker.py     — CircuitBreaker lives in infra.py
-    system_monitor.py      — MemorySnapshot lives in resilience.py
-    bilingual.py           — merged into compliance.py
-    explainer.py           — merged into utils/misc_utils.py
-    char_cnn_matrix.py     — char_cnn.py supersedes it
-    text_ring_buffer.py    — inside ux_input.py
-    lexical_trie.py        — inside ux_input.py
-    contextual_trie.py     — inside ux_input.py
-    polyfill_core.py       — inside ux_input.py
-    intent_parser.py       — inside ux_input.py
-    homophone_corrector.py — inside ux_input.py
-    ux_components.py       — inside ux_input.py
-    twin_platform.py       — replaced by twin_engine internal helpers
-    twin_process.py        — placeholder, never wired in
-    token_governor.py      — kept, canonical
+Layout (v6.0):
+    L0  foundation · compliance
+    L1  resilience · observe
+    L2  guards · shedder · infra
+    L3  cache · persistence
+    L4  memory · repo_indexer · context
+    L5  condenser · hardening
+    L6  goat_layer · consensus · adaptive
+    L7  quality_conductor · twin_engine · twin_roster · structured_gen
+    L8  routing · gateway · streaming
+    L9  code_intel
+    L10 io_pipeline · token_tools · ux_input
+    Meta model_expertise
 """
-from __future__ import annotations
-
 from typing import Any
 
-_VERSION = "5.0"
+_VERSION = "6.0.0"
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Foundation
-# ═══════════════════════════════════════════════════════════════════════════
-from .utils import (                              # noqa: F401
+# ── L0: Foundation ────────────────────────────────────────────
+from .foundation import (
+    Settings, load as load_config, reload as reload_config,
+    audit as config_audit, initialize_all, get_adapter_statuses,
     AxelrError, ProviderError, DeadlineExceeded, ValidationFailed,
     RateLimited, NoProviderAvailable, CircuitOpen, ConfigError,
     is_retryable, to_result,
     RetryPolicy, with_retry,
-    PIIType, sanitize, found_types,
-    iter_payloads, stream_for_shape,
+    POLICY_DEFAULT, POLICY_NETWORK, POLICY_IDEMPOTENT,
 )
-from .config import load as load_config, audit as config_audit  # noqa: F401
-from .permissions import (                        # noqa: F401
-    Permission, UserConsent, CORE_PERMISSIONS,
-    get_required_permissions, get_optional_permissions, check_permissions,
-)
-from .resilience import (                         # noqa: F401
-    CircuitBreaker as UnifiedCircuitBreaker, BREAKER,
-)
-from .meter import Meter, METER                   # noqa: F401
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Infra (canonical home of CircuitBreaker + Redis + cf_embed_batch + Context)
-# ═══════════════════════════════════════════════════════════════════════════
-from .infra import (                              # noqa: F401
-    CircuitBreaker, get_redis_client,
-    get_redis_cache, set_redis_cache, delete_redis_cache,
-    cf_embed_batch, ContextRegistry, ContextItem,
+from .compliance import (
+    sanitize, found_types, PIIType,
+    detect_language, detect_language_with_confidence,
+    is_rtl, compose_language_directive, extract_lang_tag,
+    audit as compliance_audit,
 )
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Telemetry (merged: ghost_telemetry · observe · heartbeat)
-# ═══════════════════════════════════════════════════════════════════════════
-from .telemetry import (                          # noqa: F401
-    # Observe
-    TRACES, TraceRing, trace_scope, span, record_stage, finish,
-    bind as bind_log, unbind as unbind_log, current_id, new_id,
-    log_middleware, observe_call, observe_ttft, flush_pending_spans,
-    # Heartbeat
-    ProviderHealth, HEARTBEAT,
-    rank as heartbeat_rank, score as heartbeat_score,
-    record_success as heartbeat_record_success,
-    record_failure as heartbeat_record_failure,
-    snapshot as heartbeat_snapshot,
-    reset as heartbeat_reset,
-    install_bridge as heartbeat_install_bridge,
-    heartbeat_audit,
-    # Ghost telemetry
-    DeviceProfile, RoutingDecision,
-    fingerprint_to_profile, match_category, accept_telemetry,
-    ghost_snapshot as telemetry_snapshot,
-    ghost_audit as telemetry_audit,
+# ── L1: Resilience + Observe ─────────────────────────────────
+from .resilience import (
+    CircuitBreaker, BREAKER, get_breaker,
+    Tier as FailoverTier, TIERS, ladder_run,
+    HotSwapResult, HotSwapDetector, get_hot_swap_detector,
+    WaveRacer, RACER,
+    AXELR_COGNITION_LEVEL,
+)
+from .observe import (
+    TraceRing, TRACES, trace_scope, span, record_stage, finish,
+    bind, unbind, current_id, new_id as observe_new_id, log_middleware,
+    observe_call, observe_ttft, flush_pending_spans,
+    Meter, METER,
+    arm as memory_tuner_arm, disarm as memory_tuner_disarm,
+    trim_middleware, tuner_stats,
+    audit as telemetry_audit,
 )
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Cache + Streaming
-# ═══════════════════════════════════════════════════════════════════════════
-from .cache import (                              # noqa: F401
-    CacheEntry, CloudflareVectorizeCache, get_vector_cache,
-    canonical_prefix, remember_prefix, recall_prefix,
-    provider_cache_hint, measure_hit,
-)
-from .utils.security_and_streaming import (       # noqa: F401
-    CancellationToken, CancelledByClient, bind_to_request, cancellable,
-    ChunkedReader, read_upload_streaming,
-    InFlightScrubber, scrub_stream,
-    FirstTokenRace, RaceOutcome, StreamerFunc,
-    PII_DETECTED, CHUNK_BYTES, MAX_INFLIGHT_CHUNKS,
-    audit as stream_audit,
-)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Memory + Index
-# ═══════════════════════════════════════════════════════════════════════════
-from .memory import Memory, MemoryItem, get_memory          # noqa: F401
-from .repo_indexer import RepoIndexer, IndexStats, CodeChunk  # noqa: F401
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Quality Conductor
-# ═══════════════════════════════════════════════════════════════════════════
-from .quality_conductor import (                  # noqa: F401
-    run as run_conductor,
-    stream as stream_conductor,
-    audit as conductor_audit,
-    stats as conductor_stats,
-    reset_stats as conductor_reset_stats,
-    health as conductor_health,
-)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Orchestration (canonical home — replaces elite_orchestrator)
-# ═══════════════════════════════════════════════════════════════════════════
-from .orchestration import (                      # noqa: F401
-    # Pipeline singletons
-    get_pipeline, run_pipeline, stream_pipeline,
-    # Failover re-exports
-    Tier, TIERS, ladder_run,
-    ProviderFunc, HotSwapResult, HotSwapDetector, get_hot_swap_detector,
-    # Pipeline re-export
-    ResilientPipeline, ProviderCascade,
-    # Elite
-    hedge_wrap, audit as orchestration_audit, pipeline_stats,
-    install_negative_cache, canonical_system,
-    install_health_propagation, adapt_max_tokens, record_completion_length,
-    # Scheduler
-    TaskScheduler, get_task_scheduler, Priority, Task,
-    # Prewarm
-    signal as prewarm_signal,
-    cancel as prewarm_cancel,
-    snapshot as prewarm_snapshot,
-    prewarm_audit,
-)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Routing + Code Intelligence + Structured Gen + Hardening
-# ═══════════════════════════════════════════════════════════════════════════
-from .routing import Orchestrator, Subtask       # noqa: F401
-from .code_intel import (                        # noqa: F401
-    DependencyTracker, BlastRadius,
-    CodeGuard, Finding, ScanResult, Severity, default_guard,
-    SelfHealer, TouchFixEngine, HealResult, make_diff, RouteFunc,
-    TestLoop, TestIteration, TestLoopResult, ExecuteFunc,
-    PRShield, PRShieldInput,
-)
-from .structured_gen import (                    # noqa: F401
-    classify as classify_task, RouteDecision, TASK_CLASSES,
-    compile_schema, get_grammar, GRAMMAR_DIR, GRAMMAR_CACHE_DIR,
-    verify as verify_local, Verdict, VerifierKind,
-)
-from .hardening import (                         # noqa: F401
-    prune_system, Hyperparams,
-    derive as derive_hyperparams,
-    payload_extras as hyperparam_extras,
-    ast_repair,
-    decompose as decompose_task, race_tasks, is_decomposable,
-    RING as PROVIDER_RING, TelemetryRing, ProviderEvent,
-)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Twin + Cognitive Stack
-# ═══════════════════════════════════════════════════════════════════════════
-from .twin_engine import (                       # noqa: F401
-    TwinEngine, get_twin_engine, twin_engine_snapshot,
-    execute_local_inference,
-    MAX_RESIDENT_MB, MODEL_ROSTER, ROSTER_BY_ID, ModelSpec, pick_local_model,
-)
-from .task_shedder import (                      # noqa: F401
-    Complexity, assess as assess_complexity,
-    should_escalate, should_shed,
-)
-from .semantic_anchor import compress as compress_anchors, anchors_of  # noqa: F401
-from .cognitive_pipeline import run as run_cognitive_pipeline          # noqa: F401
-from .reflection import scan as reflect_scan, repair as reflect_repair  # noqa: F401
-from .adaptive_control import (                  # noqa: F401
-    tune_temperature, AnchorLedger, LEDGER, stops_for,
-    StreamQualityGate, GateDecision,
-)
-from .consensus import (                         # noqa: F401
-    similarity, race_consensus, local_polish,
-    ConsensusOutcome, PolishResult,
-)
-from .goat_layer import classify_workload, WorkloadProfile  # noqa: F401
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Performance (token, burst, micro-volatile, override, condenser, thermal, bm25, ttc)
-# ═══════════════════════════════════════════════════════════════════════════
-from .token_governor import estimate_tokens      # noqa: F401
-from .burst_scheduler import (                   # noqa: F401
-    BurstToken, acquire as burst_acquire, release as burst_release,
-    active as burst_active, stats as burst_stats,
-    shutdown as burst_shutdown, audit as burst_audit,
-)
-from .micro_volatile import (                    # noqa: F401
+# ── L2: Guards · Shedder · Infra ─────────────────────────────
+from .guards import (
+    start as thermal_start, stop as thermal_stop,
+    running as thermal_running, budget as thermal_budget,
+    pressure as thermal_pressure, snapshot as thermal_snapshot,
     enter as micro_enter, exit as micro_exit,
     is_active as micro_active, ceiling_mb as micro_ceiling,
     clamp_max_tokens as micro_clamp_tokens,
     clamp_response as micro_clamp_response,
-    policy as micro_policy, stats as micro_stats, audit as micro_audit,
-)
-from .override_timer import (                    # noqa: F401
-    issue as override_issue,
-    record_decision as override_record,
+    policy as micro_policy,
+    issue as override_issue, record_decision as override_record,
     should_proceed as override_should_proceed,
-    stats as override_stats, audit as override_audit,
+    BurstToken, burst_acquire, burst_release, burst_active,
+    burst_stats, burst_shutdown,
+    estimate_tokens as governor_estimate_tokens,
+    reserve as governor_reserve, settle as governor_settle,
+    snapshot_usage as governor_snapshot,
+    audit as guards_audit,
 )
-from .context_condenser import (                 # noqa: F401
-    CondenseResult, condense as condense_context,
-    prune_whitespace as prune_context_whitespace,
-    extract_anchors as extract_context_anchors,
-    audit as condenser_audit,
+from .shedder import (
+    Complexity, assess as assess_complexity,
+    should_escalate as shedder_should_escalate,
+    should_shed as shedder_should_shed,
+    adaptive_budget, shed_stats, decide_width,
+    audit as shedder_audit,
 )
-from .thermal_guard import (                     # noqa: F401
-    start as thermal_start, stop as thermal_stop,
-    running as thermal_running, budget as thermal_budget,
-    pressure as thermal_pressure, snapshot as thermal_snapshot,
-    audit as thermal_audit,
-)
-from .rank_bm25 import (                         # noqa: F401
-    BM25Index, BM25Hit, get_bm25_index, audit as bm25_audit,
-)
-from .test_time_compute import (                 # noqa: F401
-    decide_width as ttc_decide_width,
-    run_with_ttc as ttc_run,
-    audit as ttc_audit,
+from .infra import (
+    get_redis_client, shared_async_cache, init_shared_redis_cache,
+    get_redis_cache, set_redis_cache, delete_redis_cache, local_cache,
+    ContextItem, ContextRegistry,
+    cf_embed_batch,
+    audit as infra_audit,
 )
 
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Persistence
-# ═══════════════════════════════════════════════════════════════════════════
-from .persistence import (                       # noqa: F401
+# ── L3: Cache · Persistence ─────────────────────────────────
+from .cache import (
+    canonical_prefix, remember_prefix, recall_prefix,
+    provider_cache_hint, measure_hit, prefix_hit, prefix_miss,
+    CacheEntry, CloudflareVectorizeCache, get_vector_cache,
+    LocalSemanticCache, get_local_cache,
+    BM25Index, BM25Hit, get_bm25_index,
+    audit as cache_audit,
+)
+from .persistence import (
     PERSIST, PersistenceEngine, UserProfile, ChatMessage,
 )
-from .supabase_async import (                    # noqa: F401
-    track as supabase_track, drain as supabase_drain,
-    inflight as supabase_inflight,
+
+# ── L4: Memory · RepoIndexer · Context ──────────────────────
+from .memory import (
+    Memory, MemoryItem, get_memory,
+    ConversationMemory, MemoryBus,
+    MemoryHit, ConversationMemoryItem,
+    _VectorizeClient, _sha,
 )
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Anti-hallucination (subpackage)
-# ═══════════════════════════════════════════════════════════════════════════
-from . import anti_hallucination                 # noqa: F401
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Aggregated audit
-# ═══════════════════════════════════════════════════════════════════════════
-def audit() -> dict[str, Any]:
-    """Aggregate audit snapshot from every submodule that exposes one.
-
-    Contract: never raises. Submodules that expose ``audit()`` contribute
-    their snapshot; those that don't are silently skipped.
-    """
-    from . import infra, cache, resilience, hardening, orchestration, config
-
-    out: dict[str, Any] = {"version": _VERSION}
-    for name, mod in (
-        ("infra", infra),
-        ("cache", cache),
-        ("resilience", resilience),
-        ("hardening", hardening),
-        ("orchestration", orchestration),
-        ("config", config),
-        ("conductor", __import__(
-            __name__ + ".quality_conductor", fromlist=["audit"])),
-        ("telemetry", __import__(
-            __name__ + ".telemetry", fromlist=["audit"])),
-        ("compliance", __import__(
-            __name__ + ".compliance", fromlist=["audit"])),
-        ("goat", __import__(
-            __name__ + ".goat_layer", fromlist=["audit"])),
-        ("thermal", __import__(
-            __name__ + ".thermal_guard", fromlist=["audit"])),
-        ("condenser", __import__(
-            __name__ + ".context_condenser", fromlist=["audit"])),
-        ("burst", __import__(
-            __name__ + ".burst_scheduler", fromlist=["audit"])),
-        ("micro", __import__(
-            __name__ + ".micro_volatile", fromlist=["audit"])),
-        ("override", __import__(
-            __name__ + ".override_timer", fromlist=["audit"])),
-        ("bm25", __import__(
-            __name__ + ".rank_bm25", fromlist=["audit"])),
-        ("ttc", __import__(
-            __name__ + ".test_time_compute", fromlist=["audit"])),
-        ("meter", __import__(
-            __name__ + ".meter", fromlist=[])),
-    ):
-        try:
-            if hasattr(mod, "audit"):
-                out[name] = mod.audit()
-        except Exception as e:                       # noqa: BLE001
-            out[name] = {"error": str(e)[:120]}
-    return out
-
-
-__all__ = [
-    "_VERSION", "audit",
-    # Foundation
-    "AxelrError", "ProviderError", "DeadlineExceeded", "ValidationFailed",
-    "RateLimited", "NoProviderAvailable", "CircuitOpen", "ConfigError",
-    "is_retryable", "to_result",
-    "load_config", "config_audit",
-    "UnifiedCircuitBreaker", "BREAKER",
-    "Meter", "METER",
-    "RetryPolicy", "with_retry",
-    "sanitize", "found_types", "PIIType",
-    # Permissions
-    "Permission", "UserConsent", "CORE_PERMISSIONS",
-    "get_required_permissions", "get_optional_permissions",
-    "check_permissions",
-    # Conductor
-    "run_conductor", "stream_conductor",
-    "conductor_audit", "conductor_stats",
-    "conductor_reset_stats", "conductor_health",
-    # Infra
-    "get_redis_cache", "set_redis_cache", "delete_redis_cache",
-    "get_redis_client", "cf_embed_batch",
-    "CircuitBreaker", "ContextRegistry", "ContextItem",
-    # Telemetry
-    "TRACES", "TraceRing", "trace_scope",
-    "span", "record_stage", "finish", "flush_pending_spans",
-    "bind_log", "unbind_log", "current_id", "new_id",
-    "log_middleware", "observe_call", "observe_ttft",
-    # Heartbeat
-    "ProviderHealth", "HEARTBEAT",
-    "heartbeat_rank", "heartbeat_score",
-    "heartbeat_record_success", "heartbeat_record_failure",
-    "heartbeat_snapshot", "heartbeat_reset",
-    "heartbeat_install_bridge", "heartbeat_audit",
-    # Ghost telemetry
-    "DeviceProfile", "RoutingDecision",
-    "fingerprint_to_profile", "match_category", "accept_telemetry",
-    "telemetry_snapshot", "telemetry_audit",
-    # Cache
-    "CloudflareVectorizeCache", "CacheEntry", "get_vector_cache",
-    "canonical_prefix", "remember_prefix", "recall_prefix",
-    "provider_cache_hint", "measure_hit",
-    # Streaming
-    "CancellationToken", "CancelledByClient", "bind_to_request", "cancellable",
-    "ChunkedReader", "read_upload_streaming",
-    "InFlightScrubber", "scrub_stream",
-    "FirstTokenRace", "RaceOutcome", "StreamerFunc",
-    "PII_DETECTED", "iter_payloads", "stream_for_shape", "stream_audit",
-    "CHUNK_BYTES", "MAX_INFLIGHT_CHUNKS",
-    # Memory + Repo
-    "Memory", "MemoryItem", "get_memory",
-    "RepoIndexer", "IndexStats", "CodeChunk",
-    # Orchestration
-    "ResilientPipeline", "ProviderCascade", "get_pipeline",
-    "run_pipeline", "stream_pipeline",
-    "Tier", "TIERS", "ladder_run",
-    "ProviderFunc", "HotSwapResult", "HotSwapDetector",
-    "get_hot_swap_detector",
-    "hedge_wrap", "orchestration_audit", "pipeline_stats",
-    "install_negative_cache", "canonical_system",
-    "install_health_propagation", "adapt_max_tokens",
-    "record_completion_length",
-    "TaskScheduler", "get_task_scheduler", "Priority", "Task",
-    # Prewarm
-    "prewarm_signal", "prewarm_cancel", "prewarm_snapshot", "prewarm_audit",
-    # Routing
-    "Orchestrator", "Subtask",
-    # Code intel
-    "DependencyTracker", "BlastRadius",
-    "CodeGuard", "Finding", "ScanResult", "Severity", "default_guard",
-    "SelfHealer", "TouchFixEngine", "HealResult", "make_diff", "RouteFunc",
-    "TestLoop", "TestIteration", "TestLoopResult", "ExecuteFunc",
-    "PRShield", "PRShieldInput",
-    # Structured gen
-    "classify_task", "RouteDecision", "TASK_CLASSES",
-    "compile_schema", "get_grammar", "GRAMMAR_DIR", "GRAMMAR_CACHE_DIR",
-    "verify_local", "Verdict", "VerifierKind",
-    # Hardening
-    "prune_system", "Hyperparams", "derive_hyperparams",
-    "hyperparam_extras", "ast_repair", "decompose_task", "race_tasks",
-    "is_decomposable", "PROVIDER_RING", "TelemetryRing", "ProviderEvent",
-    # Twin
-    "TwinEngine", "ModelSpec", "MODEL_ROSTER", "ROSTER_BY_ID",
-    "MAX_RESIDENT_MB", "pick_local_model",
-    "get_twin_engine", "twin_engine_snapshot", "execute_local_inference",
-    # Cognitive
-    "Complexity", "assess_complexity", "should_escalate", "should_shed",
-    "compress_anchors", "anchors_of",
-    "run_cognitive_pipeline",
-    "reflect_scan", "reflect_repair",
-    "tune_temperature", "AnchorLedger", "LEDGER", "stops_for",
-    "StreamQualityGate", "GateDecision",
-    "similarity", "race_consensus", "local_polish",
-    "ConsensusOutcome", "PolishResult",
-    "classify_workload", "WorkloadProfile",
-    # Performance
-    "estimate_tokens",
-    "BurstToken", "burst_acquire", "burst_release",
-    "burst_active", "burst_stats", "burst_shutdown", "burst_audit",
-    "micro_enter", "micro_exit", "micro_active", "micro_ceiling",
-    "micro_clamp_tokens", "micro_clamp_response",
-    "micro_policy", "micro_stats", "micro_audit",
-    "override_issue", "override_record", "override_should_proceed",
-    "override_stats", "override_audit",
-    "CondenseResult", "condense_context", "prune_context_whitespace",
-    "extract_context_anchors", "condenser_audit",
-    "thermal_start", "thermal_stop", "thermal_running",
-    "thermal_budget", "thermal_pressure", "thermal_snapshot", "thermal_audit",
-    "BM25Index", "BM25Hit", "get_bm25_index", "bm25_audit",
-    "ttc_decide_width", "ttc_run", "ttc_audit",
-    # Persistence
-    "PERSIST", "PersistenceEngine", "UserProfile", "ChatMessage",
-    "supabase_track", "supabase_drain", "supabase_inflight",
-    # Anti-hallucination
-    "anti_hallucination",
-=======
-# core/__init__.py
-"""
-AXELR Core — public surface.
-
-Final layout (27 files + 1 package, every file 200–650 LOC):
-    infra                Redis · CB · ContextRegistry · CF embed · chaos · state
-    observe              traces · OTLP spans · logs · provider + prefix metrics
-    cache                prefix cache · semantic cache · counters
-    context              intent tree · context window · prompt vault
-    stream               chunked reader · scrubber · first-token race · cancel
-    streaming_providers  SSE adapters (14 providers)
-    memory               Memory + RepoIndexer + chunkers
-    resilience           ResilientPipeline (single canonical)
-    failover             TIERS · ladder_run · HotSwapDetector
-    routing              DAG Orchestrator
-    io_pipeline          worker sandbox · webhook pipeline
-    code_intel           5-in-1: dep tracker · security · healing · PR · tests
-    structured_gen       3-in-1: task router · grammar · verifier
-    hardening            5-in-1: prune · hyperparams · ast_repair · split · ring
-    elite_orchestrator   hedge · negative cache · health prop · prefix · trim
-    task_shedder         complexity gate
-    semantic_anchor      anchor compression
-    adaptive_control     temperature · ledger · stream gate
-    reflection           scan + repair
-    cognitive_pipeline   multi-scope pipeline
-    consensus            similarity · race consensus · polish
-    goat_layer           workload classifier
-    token_governor       sliding-window budget
-    twin_roster          model specs
-    twin_engine          process supervisor
-    workspace_engine     TS-mirror emitter
-    anti_hallucination   verify-before-output subsystem
-"""
-from typing import Any
-
-_VERSION = "3.0"
-
-# ── infra ─────────────────────────────────────────────────────────────────
-from .infra import (
-    CircuitBreaker, ContextItem, ContextRegistry, cf_embed_batch,
-    delete_redis_cache, get_redis_cache, get_redis_client, set_redis_cache,
-)
-# ── observe ───────────────────────────────────────────────────────────────
-from .observe import (
-    TRACES, TraceRing, trace_scope, span, record_stage, finish,
-    bind as bind_log, unbind as unbind_log, current_id, log_middleware,
-    observe_call, observe_ttft, flush_pending_spans,
-)
-# ── cache ─────────────────────────────────────────────────────────────────
-from .cache import (
-    CacheEntry, CloudflareVectorizeCache, get_vector_cache,
-    canonical_prefix, remember_prefix, recall_prefix,
-    provider_cache_hint, measure_hit,
-)
-# ── context ───────────────────────────────────────────────────────────────
+from .repo_indexer import RepoIndexer, IndexStats, CodeChunk
 from .context import (
-    IntentResult, IntentRouter, classify, classify_flat,
-    estimate_tokens, clip_history, clip_prompt,
-    build as build_prompt_directives,
+    IntentResult, classify as classify_intent,
+    classify_flat, IntentRouter,
+    ClipResult, estimate_tokens as context_estimate_tokens,
+    clip_history, clip_prompt,
+    build as build_vault, install_into_prompts,
 )
-# ── stream ────────────────────────────────────────────────────────────────
-from .stream import (
-    CancellationToken, CancelledByClient, bind_to_request, cancellable,
+
+# ── L5: Condenser · Hardening ───────────────────────────────
+from .condenser import (
+    CondenseResult, condense, prune_whitespace,
+    anchors_of, compress_history, estimate_tokens as condenser_estimate_tokens,
+)
+from .hardening import (
+    prune_system, Hyperparams, derive, payload_extras,
+    ast_repair, decompose, race_tasks, is_decomposable,
+    RING, TelemetryRing, ProviderEvent,
+    audit as hardening_audit,
+)
+
+# ── L6: Goat · Consensus · Adaptive ─────────────────────────
+from .goat_layer import (
+    WorkloadProfile, classify_workload,
+    compress_anchors,
+    ReflectionIssue, ReflectionResult, local_repair, llm_reflect,
+    run_cognitive_pipeline,
+    Reflection, scan as reflection_scan, repair as reflection_repair,
+    audit as goat_audit,
+)
+from .consensus import (
+    similarity, ConsensusOutcome, race_consensus,
+    PolishResult, local_polish,
+    Stage, run_cognitive,
+)
+from .adaptive import (
+    tune_temperature,
+    AnchorLedger, LEDGER,
+    stops_for,
+    StreamQualityGate, GateDecision,
+    hedge_wrap,
+    canonical_system,
+    adapt_max_tokens, record_token_ratio,
+    audit as adaptive_audit,
+)
+
+# ── L7: Conductor · Twin · Structured Gen ───────────────────
+from .quality_conductor import (
+    run as run_conductor, stream as stream_conductor,
+    audit as conductor_audit, stats as conductor_stats,
+    reset_stats as conductor_reset_stats, health as conductor_health,
+)
+from .twin_engine import (
+    TwinEngine, get_twin_engine, twin_engine_snapshot,
+    execute_local_inference, pick_local_model,
+    get_hot_swap_engine, get_hot_swap_engine_async,
+    get_twin_engine_async, mark_twin_unavailable,
+    twin_health_payload, twin_health_router,
+    diagnose_environment, MAX_RESIDENT_MB,
+    MODEL_ROSTER, ROSTER_BY_ID, ModelSpec,
+)
+from .twin_roster import (
+    ModelSpec as RosterModelSpec, Category,
+    MODEL_ROSTER as ROSTER_CATALOG,
+    ROSTER_BY_ID as ROSTER_CATALOG_BY_ID,
+    ELITE_MODELS, FAST_MODELS, BLITZ_MODELS, SOLO_MODELS,
+    MAX_RESIDENT_MB as ROSTER_MAX_RESIDENT_MB,
+    MAX_SOLO_MB, MAX_BLITZ_MB,
+    can_serve_concurrent, category_for_concurrency,
+)
+from .structured_gen import (
+    classify as structured_classify,
+    RouteDecision, TASK_CLASSES,
+    compile_schema, get_grammar,
+    GRAMMAR_DIR, GRAMMAR_CACHE_DIR,
+    verify as structured_verify, Verdict, VerifierKind,
+)
+
+# ── L8: Routing · Gateway · Streaming ───────────────────────
+from .routing import (
+    Orchestrator, Subtask,
+    PLANNER_PROMPT, CRITIC_PROMPT, REVISION_PROMPT, SYNTH_PROMPT,
+    ROLE_SYSTEMS,
+)
+from .gateway import (
+    AsyncAxelrClient, ChatCompletion, ChatCompletionChunk,
+    GatewayRouter, GatewayEndpoint, get_gateway_router,
+    to_openai, to_anthropic, to_gemini,
+    from_openai_response, from_anthropic_response, from_gemini_response,
+    detect_shape, build_payload, parse_response,
+    audit as gateway_audit,
+)
+# Streaming primitives are in `streaming.py` (merged in next step)
+from .streaming import (
+    CHUNK_BYTES, MAX_INFLIGHT_CHUNKS,
     ChunkedReader, read_upload_streaming,
     InFlightScrubber, scrub_stream,
     FirstTokenRace, RaceOutcome, StreamerFunc,
+    CancellationToken, CancelledByClient, bind_to_request, cancellable,
+    PROVIDER_STREAMERS, stream_completion,
 )
-from .streaming_providers import PROVIDER_STREAMERS, stream_completion
-# ── memory ────────────────────────────────────────────────────────────────
-from .memory import (
-    Memory, MemoryItem, get_memory,
-    RepoIndexer, IndexStats, CodeChunk,
-)
-# ── resilience + failover ─────────────────────────────────────────────────
-from .resilience import (
-    ResilientPipeline, ProviderCascade, get_pipeline,
-    run_pipeline, stream_pipeline,
-)
-from .failover import (
-    Tier, TIERS, ladder_run,
-    ProviderFunc, HotSwapResult, HotSwapDetector, get_hot_swap_detector,
-)
-# ── routing ───────────────────────────────────────────────────────────────
-from .routing import Orchestrator, Subtask
-# ── code_intel (5-in-1) ───────────────────────────────────────────────────
+
+# ── L9: Code Intel ──────────────────────────────────────────
 from .code_intel import (
     DependencyTracker, BlastRadius,
     CodeGuard, Finding, ScanResult, Severity, default_guard,
     SelfHealer, TouchFixEngine, HealResult, make_diff, RouteFunc,
-    TestLoop, TestIteration, TestLoopResult, ExecuteFunc,
     PRShield, PRShieldInput,
+    TestLoop, TestIteration, TestLoopResult, ExecuteFunc,
 )
-# ── io_pipeline ───────────────────────────────────────────────────────────
+
+# ── L10: I/O · Token Tools · UX ─────────────────────────────
 from .io_pipeline import (
-    ExtractWebhookPayload, make_webhook_router,
     execute_code_on_worker, close_worker_client,
+    ExtractWebhookPayload, make_webhook_router,
 )
-# ── structured_gen (3-in-1) ───────────────────────────────────────────────
-from .structured_gen import (
-    classify as classify_task, RouteDecision, TASK_CLASSES,
-    compile_schema, get_grammar, GRAMMAR_DIR, GRAMMAR_CACHE_DIR,
-    verify as verify_local, Verdict, VerifierKind,
+from .token_tools import (
+    get_engine as get_biasing_engine,
+    TokenBiasingEngine, TokenBiasingConfig, ContextWindow,
+    NVIDIAInferenceStream, IsolatedSandbox,
+    FinancialStatePipeline, EdgeCloudOrchestrator,
 )
-# ── hardening (5-in-1) ────────────────────────────────────────────────────
-from .hardening import (
-    prune_system,
-    Hyperparams, derive as derive_hyperparams,
-    payload_extras as hyperparam_extras,
-    ast_repair,
-    decompose as decompose_task, race_tasks, is_decomposable,
-    RING as PROVIDER_RING, TelemetryRing, ProviderEvent,
+from .ux_input import (
+    TextRingBuffer, LexicalTrie, ContextualTrie,
+    PolyfillCore, IntentParser, HomophoneCorrector, UXComponents,
 )
-# ── elite orchestrator ────────────────────────────────────────────────────
-from .elite_orchestrator import (
-    install as install_elite_orchestrator,
-    hedge_wrap, canonical_system, adapt_max_tokens,
-    record_token_ratio, audit as elite_audit,
+
+# ── Meta: Model expertise ───────────────────────────────────
+from .model_expertise import (
+    route as route_expertise, snapshot as expertise_snapshot,
+    audit as expertise_audit,
 )
-# ── cognitive stack ───────────────────────────────────────────────────────
-from .twin_engine import (
-    TwinEngine, get_twin_engine, twin_engine_snapshot,
-    execute_local_inference,
-    MAX_RESIDENT_MB, MODEL_ROSTER, ROSTER_BY_ID, ModelSpec, pick_local_model,
+
+# ── L11: Ghost-Agent Autonomous Execution Engine ───────────
+from .ghost_agent import (
+    AxelrGhostAgent,
+    GhostAgentExecutionError,
+    StagedOutput,
+    VerificationAuditTrail,
+    DataPoint,
+    ConfidenceRating,
+    get_ghost_agent,
 )
-from .task_shedder import (
-    Complexity, assess as assess_complexity,
-    should_escalate, should_shed,
-)
-from .semantic_anchor import compress as compress_anchors, anchors_of
-from .cognitive_pipeline import run as run_cognitive_pipeline
-from .reflection import scan as reflect_scan, repair as reflect_repair
-from .adaptive_control import (
-    tune_temperature, AnchorLedger, LEDGER, stops_for,
-    StreamQualityGate, GateDecision,
-)
-from .consensus import (
-    similarity, race_consensus, local_polish,
-    ConsensusOutcome, PolishResult,
-)
-from .goat_layer import classify_workload, WorkloadProfile
-from .heartbeat import (
-    ProviderHealth, HEARTBEAT,
-    rank as heartbeat_rank, score as heartbeat_score,
-    record_success as heartbeat_record_success,
-    record_failure as heartbeat_record_failure,
-    snapshot as heartbeat_snapshot,
-    reset as heartbeat_reset,
-    install_bridge as heartbeat_install_bridge,
-    audit as heartbeat_audit,
-)
-from .ghost_telemetry import (
-    DeviceProfile, RoutingDecision,
-    fingerprint_to_profile, match_category, accept_telemetry,
-    snapshot as telemetry_snapshot,
-    audit as telemetry_audit,
-)
-from .prewarm import (
-    signal as prewarm_signal,
-    cancel as prewarm_cancel,
-    snapshot as prewarm_snapshot,
-    audit as prewarm_audit,
-)
-from .semantic_cache_local import (
-    LocalSemanticCache, get_local_cache, audit as local_cache_audit,
-)
-from .burst_scheduler import (
-    BurstToken, acquire as burst_acquire, release as burst_release,
-    active as burst_active, stats as burst_stats,
-    shutdown as burst_shutdown, audit as burst_audit,
-)
-from .micro_volatile import (
-    enter as micro_enter, exit as micro_exit,
-    is_active as micro_active, ceiling_mb as micro_ceiling,
-    clamp_max_tokens as micro_clamp_tokens,
-    clamp_response as micro_clamp_response,
-    policy as micro_policy, stats as micro_stats,
-    audit as micro_audit,
-)
-from .override_timer import (
-    issue as override_issue,
-    record_decision as override_record,
-    should_proceed as override_should_proceed,
-    stats as override_stats, audit as override_audit,
-)
-from .context_condenser import (
-    CondenseResult, condense as condense_context,
-    prune_whitespace as prune_context_whitespace,
-    extract_anchors as extract_context_anchors,
-    audit as condenser_audit,
-)
-from .thermal_guard import (
-    start as thermal_start, stop as thermal_stop,
-    running as thermal_running, budget as thermal_budget,
-    pressure as thermal_pressure, snapshot as thermal_snapshot,
-    audit as thermal_audit,
-)
-from .rank_bm25 import (
-    BM25Index, BM25Hit, get_bm25_index, audit as bm25_audit,
-)
-from .test_time_compute import (
-    decide_width as ttc_decide_width,
-    run_with_ttc as ttc_run,
-    audit as ttc_audit,
-)
-# ── anti-hallucination ────────────────────────────────────────────────────
-from . import anti_hallucination
 
 
 def audit() -> dict[str, Any]:
-    """Aggregate audit snapshot from every submodule that exposes one."""
-    from . import infra, observe, cache, resilience, hardening, elite_orchestrator
+    """Aggregate audit across every module that exposes one."""
     out: dict[str, Any] = {"version": _VERSION}
     for name, mod in (
-        ("infra", infra), ("observe", observe),
-        ("cache", cache), ("resilience", resilience),
-        ("hardening", hardening), ("elite", elite_orchestrator),
-        ("heartbeat", __import__(__name__ + ".heartbeat", fromlist=["audit"])),
-        ("telemetry", __import__(__name__ + ".ghost_telemetry",
-                                 fromlist=["audit"])),
-        ("prewarm",   __import__(__name__ + ".prewarm",
-                                 fromlist=["audit"])),
+        ("foundation",    __import__(__name__ + ".foundation", fromlist=["audit"])),
+        ("compliance",    __import__(__name__ + ".compliance", fromlist=["audit"])),
+        ("resilience",    __import__(__name__ + ".resilience", fromlist=["audit"])
+                          if hasattr(__import__(__name__ + ".resilience", fromlist=["x"]), "audit") else None),
+        ("observe",       __import__(__name__ + ".observe", fromlist=["audit"])),
+        ("guards",        __import__(__name__ + ".guards", fromlist=["audit"])),
+        ("shedder",       __import__(__name__ + ".shedder", fromlist=["audit"])),
+        ("infra",         __import__(__name__ + ".infra", fromlist=["audit"])),
+        ("cache",         __import__(__name__ + ".cache", fromlist=["audit"])),
+        ("conductor",     __import__(__name__ + ".quality_conductor", fromlist=["audit"])),
+        ("goat",          __import__(__name__ + ".goat_layer", fromlist=["audit"])),
+        ("adaptive",      __import__(__name__ + ".adaptive", fromlist=["audit"])),
+        ("hardening",     __import__(__name__ + ".hardening", fromlist=["audit"])),
+        ("gateway",       __import__(__name__ + ".gateway", fromlist=["audit"])),
+        ("expertise",     __import__(__name__ + ".model_expertise", fromlist=["audit"])),
+        ("ghost_agent",   __import__(__name__ + ".ghost_agent", fromlist=["audit"]) 
+                          if hasattr(__import__(__name__ + ".ghost_agent", fromlist=["x"]), "audit") else None),
     ):
         try:
-            if hasattr(mod, "audit"):
+            if mod is not None and hasattr(mod, "audit"):
                 out[name] = mod.audit()
         except Exception as e:
             out[name] = {"error": str(e)[:120]}
@@ -688,87 +289,142 @@ def audit() -> dict[str, Any]:
 
 __all__ = [
     "_VERSION", "audit",
-    # infra
-    "get_redis_cache", "set_redis_cache", "delete_redis_cache",
-    "get_redis_client", "cf_embed_batch",
-    "CircuitBreaker", "ContextRegistry", "ContextItem",
-    # observe
-    "TRACES", "TraceRing", "trace_scope",
-    "span", "record_stage", "finish", "flush_pending_spans",
-    "bind_log", "unbind_log", "current_id", "log_middleware",
-    "observe_call", "observe_ttft",
-    # cache
-    "CloudflareVectorizeCache", "CacheEntry", "get_vector_cache",
+    # Foundation
+    "Settings", "load_config", "reload_config", "config_audit",
+    "initialize_all", "get_adapter_statuses",
+    "AxelrError", "ProviderError", "DeadlineExceeded", "ValidationFailed",
+    "RateLimited", "NoProviderAvailable", "CircuitOpen", "ConfigError",
+    "is_retryable", "to_result",
+    "RetryPolicy", "with_retry",
+    "POLICY_DEFAULT", "POLICY_NETWORK", "POLICY_IDEMPOTENT",
+    # Compliance
+    "sanitize", "found_types", "PIIType",
+    "detect_language", "detect_language_with_confidence",
+    "is_rtl", "compose_language_directive", "extract_lang_tag",
+    "compliance_audit",
+    # Resilience
+    "CircuitBreaker", "BREAKER", "get_breaker",
+    "FailoverTier", "TIERS", "ladder_run",
+    "HotSwapResult", "HotSwapDetector", "get_hot_swap_detector",
+    "WaveRacer", "RACER",
+    # Observe
+    "TraceRing", "TRACES", "trace_scope", "span", "record_stage", "finish",
+    "bind", "unbind", "current_id", "observe_new_id", "log_middleware",
+    "observe_call", "observe_ttft", "flush_pending_spans",
+    "Meter", "METER",
+    "memory_tuner_arm", "memory_tuner_disarm", "trim_middleware", "tuner_stats",
+    "telemetry_audit",
+    # Guards
+    "thermal_start", "thermal_stop", "thermal_running", "thermal_budget",
+    "thermal_pressure", "thermal_snapshot",
+    "micro_enter", "micro_exit", "micro_active", "micro_ceiling",
+    "micro_clamp_tokens", "micro_clamp_response", "micro_policy",
+    "override_issue", "override_record", "override_should_proceed",
+    "BurstToken", "burst_acquire", "burst_release", "burst_active",
+    "burst_stats", "burst_shutdown",
+    "governor_estimate_tokens", "governor_reserve", "governor_settle",
+    "governor_snapshot", "guards_audit",
+    # Shedder
+    "Complexity", "assess_complexity", "shedder_should_escalate",
+    "shedder_should_shed", "adaptive_budget", "shed_stats", "decide_width",
+    "shedder_audit",
+    # Infra
+    "get_redis_client", "shared_async_cache", "init_shared_redis_cache",
+    "get_redis_cache", "set_redis_cache", "delete_redis_cache", "local_cache",
+    "ContextItem", "ContextRegistry", "cf_embed_batch", "infra_audit",
+    # Cache
     "canonical_prefix", "remember_prefix", "recall_prefix",
-    "provider_cache_hint", "measure_hit",
-    # context
-    "IntentResult", "IntentRouter", "classify", "classify_flat",
-    "estimate_tokens", "clip_history", "clip_prompt", "build_prompt_directives",
-    # stream
-    "CancellationToken", "CancelledByClient", "bind_to_request", "cancellable",
+    "provider_cache_hint", "measure_hit", "prefix_hit", "prefix_miss",
+    "CacheEntry", "CloudflareVectorizeCache", "get_vector_cache",
+    "LocalSemanticCache", "get_local_cache",
+    "BM25Index", "BM25Hit", "get_bm25_index", "cache_audit",
+    # Persistence
+    "PERSIST", "PersistenceEngine", "UserProfile", "ChatMessage",
+    # Memory
+    "Memory", "MemoryItem", "get_memory",
+    "ConversationMemory", "MemoryBus", "MemoryHit", "ConversationMemoryItem",
+    # Repo Indexer
+    "RepoIndexer", "IndexStats", "CodeChunk",
+    # Context
+    "IntentResult", "classify_intent", "classify_flat", "IntentRouter",
+    "ClipResult", "context_estimate_tokens", "clip_history", "clip_prompt",
+    "build_vault", "install_into_prompts",
+    # Condenser
+    "CondenseResult", "condense", "prune_whitespace",
+    "anchors_of", "compress_history", "condenser_estimate_tokens",
+    # Hardening
+    "prune_system", "Hyperparams", "derive", "payload_extras",
+    "ast_repair", "decompose", "race_tasks", "is_decomposable",
+    "RING", "TelemetryRing", "ProviderEvent", "hardening_audit",
+    # Goat
+    "WorkloadProfile", "classify_workload", "compress_anchors",
+    "ReflectionIssue", "ReflectionResult", "local_repair", "llm_reflect",
+    "run_cognitive_pipeline",
+    "Reflection", "reflection_scan", "reflection_repair", "goat_audit",
+    # Consensus
+    "similarity", "ConsensusOutcome", "race_consensus",
+    "PolishResult", "local_polish", "Stage", "run_cognitive",
+    # Adaptive
+    "tune_temperature", "AnchorLedger", "LEDGER", "stops_for",
+    "StreamQualityGate", "GateDecision", "hedge_wrap", "canonical_system",
+    "adapt_max_tokens", "record_token_ratio", "adaptive_audit",
+    # Conductor
+    "run_conductor", "stream_conductor", "conductor_audit",
+    "conductor_stats", "conductor_reset_stats", "conductor_health",
+    # Twin
+    "TwinEngine", "get_twin_engine", "twin_engine_snapshot",
+    "execute_local_inference", "pick_local_model",
+    "get_hot_swap_engine", "get_hot_swap_engine_async",
+    "get_twin_engine_async", "mark_twin_unavailable",
+    "twin_health_payload", "twin_health_router",
+    "diagnose_environment", "MAX_RESIDENT_MB",
+    "MODEL_ROSTER", "ROSTER_BY_ID", "ModelSpec",
+    "RosterModelSpec", "Category", "ROSTER_CATALOG", "ROSTER_CATALOG_BY_ID",
+    "ELITE_MODELS", "FAST_MODELS", "BLITZ_MODELS", "SOLO_MODELS",
+    "ROSTER_MAX_RESIDENT_MB", "MAX_SOLO_MB", "MAX_BLITZ_MB",
+    "can_serve_concurrent", "category_for_concurrency",
+    # Structured Gen
+    "structured_classify", "RouteDecision", "TASK_CLASSES",
+    "compile_schema", "get_grammar", "GRAMMAR_DIR", "GRAMMAR_CACHE_DIR",
+    "structured_verify", "Verdict", "VerifierKind",
+    # Routing
+    "Orchestrator", "Subtask",
+    "PLANNER_PROMPT", "CRITIC_PROMPT", "REVISION_PROMPT", "SYNTH_PROMPT",
+    "ROLE_SYSTEMS",
+    # Gateway
+    "AsyncAxelrClient", "ChatCompletion", "ChatCompletionChunk",
+    "GatewayRouter", "GatewayEndpoint", "get_gateway_router",
+    "to_openai", "to_anthropic", "to_gemini",
+    "from_openai_response", "from_anthropic_response", "from_gemini_response",
+    "detect_shape", "build_payload", "parse_response", "gateway_audit",
+    # Streaming
+    "CHUNK_BYTES", "MAX_INFLIGHT_CHUNKS",
     "ChunkedReader", "read_upload_streaming",
     "InFlightScrubber", "scrub_stream",
     "FirstTokenRace", "RaceOutcome", "StreamerFunc",
-    # streaming providers
+    "CancellationToken", "CancelledByClient", "bind_to_request", "cancellable",
     "PROVIDER_STREAMERS", "stream_completion",
-    # memory
-    "Memory", "MemoryItem", "get_memory",
-    "RepoIndexer", "IndexStats", "CodeChunk",
-    # resilience + failover
-    "ResilientPipeline", "ProviderCascade", "get_pipeline",
-    "run_pipeline", "stream_pipeline",
-    "Tier", "TIERS", "ladder_run",
-    "ProviderFunc", "HotSwapResult", "HotSwapDetector", "get_hot_swap_detector",
-    # routing
-    "Orchestrator", "Subtask",
-    # code_intel
+    # Code Intel
     "DependencyTracker", "BlastRadius",
     "CodeGuard", "Finding", "ScanResult", "Severity", "default_guard",
     "SelfHealer", "TouchFixEngine", "HealResult", "make_diff", "RouteFunc",
-    "TestLoop", "TestIteration", "TestLoopResult", "ExecuteFunc",
     "PRShield", "PRShieldInput",
-    # io
-    "make_webhook_router", "ExtractWebhookPayload",
+    "TestLoop", "TestIteration", "TestLoopResult", "ExecuteFunc",
+    # I/O
     "execute_code_on_worker", "close_worker_client",
-    # structured_gen
-    "classify_task", "RouteDecision", "TASK_CLASSES",
-    "compile_schema", "get_grammar", "GRAMMAR_DIR", "GRAMMAR_CACHE_DIR",
-    "verify_local", "Verdict", "VerifierKind",
-    # hardening
-    "prune_system", "Hyperparams", "derive_hyperparams", "hyperparam_extras",
-    "ast_repair", "decompose_task", "race_tasks", "is_decomposable",
-    "PROVIDER_RING", "TelemetryRing", "ProviderEvent",
-    # elite
-    "install_elite_orchestrator", "hedge_wrap", "canonical_system",
-    "adapt_max_tokens", "record_token_ratio", "elite_audit",
-    # twin
-    "TwinEngine", "ModelSpec", "MODEL_ROSTER", "ROSTER_BY_ID",
-    "MAX_RESIDENT_MB", "pick_local_model",
-    "get_twin_engine", "twin_engine_snapshot", "execute_local_inference",
-    # cognitive stack
-    "Complexity", "assess_complexity", "should_escalate", "should_shed",
-    "compress_anchors", "anchors_of",
-    "run_cognitive_pipeline",
-    "reflect_scan", "reflect_repair",
-    "tune_temperature", "AnchorLedger", "LEDGER", "stops_for",
-    "StreamQualityGate", "GateDecision",
-    "similarity", "race_consensus", "local_polish",
-    "ConsensusOutcome", "PolishResult",
-    "classify_workload", "WorkloadProfile",
-    # anti-hallucination
-    "anti_hallucination",
-        # heartbeat
-    "ProviderHealth", "HEARTBEAT",
-    "heartbeat_rank", "heartbeat_score",
-    "heartbeat_record_success", "heartbeat_record_failure",
-    "heartbeat_snapshot", "heartbeat_reset",
-    "heartbeat_install_bridge", "heartbeat_audit",
-    # ghost telemetry
-    "DeviceProfile", "RoutingDecision",
-    "fingerprint_to_profile", "match_category", "accept_telemetry",
-    "telemetry_snapshot", "telemetry_audit",
-    # prewarm
-    "prewarm_signal", "prewarm_cancel",
-    "prewarm_snapshot", "prewarm_audit",
->>>>>>> 79d9e927692298188bf012e464b8c80c2d251657
+    "ExtractWebhookPayload", "make_webhook_router",
+    # Token Tools
+    "get_biasing_engine", "TokenBiasingEngine", "TokenBiasingConfig",
+    "ContextWindow", "CharCNN",
+    "NVIDIAInferenceStream", "IsolatedSandbox",
+    "FinancialStatePipeline", "EdgeCloudOrchestrator",
+    # UX
+    "TextRingBuffer", "LexicalTrie", "ContextualTrie",
+    "PolyfillCore", "IntentParser", "HomophoneCorrector", "UXComponents",
+    # Ghost-Agent
+    "AxelrGhostAgent", "GhostAgentExecutionError",
+    "StagedOutput", "VerificationAuditTrail", "DataPoint",
+    "ConfidenceRating", "get_ghost_agent",
+    # Meta
+    "route_expertise", "expertise_snapshot", "expertise_audit",
 ]

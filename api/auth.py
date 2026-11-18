@@ -1,4 +1,4 @@
-﻿# api/auth.py
+# api/auth.py
 """
 AXELR Auth Layer
 ================
@@ -27,6 +27,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from typing import Any, Callable
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 from jwt import InvalidTokenError as JWTError
@@ -47,11 +48,9 @@ from .config import (
     get_http_client,
 )
 from .state import (
-    delete_redis_cache,
-    get_redis_cache,
-    set_redis_cache,
-    state,
+    delete_redis_cache, get_redis_cache, set_redis_cache, state,
 )
+from .integrations import get_kv_client
 
 logger = logging.getLogger("axelr.auth")
 security = HTTPBearer()
@@ -255,6 +254,25 @@ async def get_current_user(
     with contextlib.suppress(Exception):
         request.state.user = user_doc
     return user_doc
+
+async def validate_mcp_scope(
+    request: Request,
+    user: dict = Depends(get_current_user)
+) -> None:
+    """Validate that the authenticated user has MCP access scope enabled"""
+    # Check if user has mcp scope in their permissions
+    if "mcp" not in user.get("scopes", []):
+        raise HTTPException(
+            status_code=403,
+            detail="MCP access not enabled for this user"
+        )
+    # Verify workspace access if X-Workspace-Id is present
+    workspace_id = request.headers.get("X-Workspace-Id")
+    if workspace_id and workspace_id not in user.get("workspaces", []):
+        raise HTTPException(
+            status_code=403,
+            detail=f"No access to workspace {workspace_id}"
+        )
 
 
 # ── Email login (dev/testing) ────────────────────────────────────────────────

@@ -31,16 +31,113 @@ from .ai_router import (
     generate_with_cascade,
     stream_ai_response,
 )
-from .auth import get_current_user
+from .auth import get_current_user, validate_mcp_scope
 from .config import WORKSPACE_LLM_CONFIG
 from .prompts import sanitize_input
-from .quota import check_rate_limit, estimate_tokens
+from .limits import (
+    check_rate_limit,
+    estimate_tokens,
+)
 from .state import get_object_id, limiter, state
-from .workspace_detector import detect_workspace
+from .workspace_engine import detect_workspace_core
+from core.gateway import GatewayRouter
+import asyncio
+
+def detect_workspace(prompt, files=None, session_id="", use_anchors=False) -> str:
+    """Local shim — delegates to the working engine."""
+    return detect_workspace_core(prompt, files or [], session_id, use_anchors)
 
 logger = structlog.get_logger("axelr.chat")
 
 router = APIRouter(tags=["AI"])
+mcp_router = APIRouter(prefix="/api/mcp", tags=["mcp"])
+
+@mcp_router.post("/gateway/stream", tags=["mcp"])
+@limiter.limit("60/minute")
+async def mcp_gateway_stream(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    _: None = Depends(validate_mcp_scope)
+):
+    """MCP gateway endpoint with authentication, session binding, and zero-copy forwarding"""
+    session_id = request.headers.get("Mcp-Session-Id", None)
+    workspace = request.headers.get("X-Workspace-Id", None)
+    
+    if not session_id or not workspace:
+        raise HTTPException(status_code=400, detail="Missing Mcp-Session-Id or X-Workspace-Id headers")
+    
+    # Route to appropriate MCP backend
+    backend_reader, backend_writer = await state.gateway.mcp_route_stream(session_id, workspace)
+    
+    # Extract backend ID from Redis to pass to zero-copy forwarder
+    backend_id_bytes = await state.redis_client.get(f"mcp:session:{session_id}")
+    backend_id = backend_id_bytes.decode() if backend_id_bytes else "unknown"
+    
+    # Get client stream from request
+    client_reader = asyncio.StreamReader()
+    client_reader.set_transport(request._transport)
+    
+    # Spawn zero-copy forwarding task
+    asyncio.create_task(
+        GatewayRouter.mcp_zero_copy_forward(
+            src_reader=client_reader,
+            dst_writer=backend_writer,
+            session_id=session_id,
+            backend_id=backend_id
+        )
+    )
+    
+    # Stream backend responses back to client
+    async def response_stream():
+        while not backend_reader.at_eof():
+            data = await backend_reader.read(8192)
+            if not data:
+                break
+            yield data
+    
+    return StreamingResponse(response_stream(), media_type="application/json-seq")
+
+@mcp_router.get("/tools/list/{workspace}", tags=["mcp"])
+@limiter.limit("120/minute")
+async def mcp_list_tools(
+    request: Request,
+    workspace: str,
+    user: dict = Depends(get_current_user),
+    _: None = Depends(validate_mcp_scope)
+):
+    """Unified endpoint to list all MCP tools available for a workspace across all backends"""
+    aggregated_tools = state.gateway.mcp_aggregate_tools(workspace)
+    return {"tools": aggregated_tools, "count": len(aggregated_tools)}
+
+# Include MCP router in main router
+router.include_router(mcp_router)
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Workspace Detection API Endpoint (v15.2.0 "MAXIMA" Elite Engine)
+# ═══════════════════════════════════════════════════════════════════════════
+class WorkspaceDetectRequest(BaseModel):
+    prompt: str
+    files: list = []
+    session_id: str = ""
+
+@router.post("/api/workspace/detect", tags=["AI"])
+@limiter.limit("120/minute")
+async def workspace_detect_endpoint(
+    body: WorkspaceDetectRequest, request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """
+    Elite backend workspace detection API using v15.2.0 "MAXIMA" engine.
+    Returns workspace classification with confidence scores and diagnostics.
+    """
+    from .workspace_detector import detect_workspace_full
+    result = detect_workspace_full(
+        prompt=body.prompt,
+        files=body.files,
+        session_id=body.session_id,
+        use_anchors=True
+    )
+    return result
 # ── Internal twin endpoints (health, metrics, diagnose) ────────────────────
 try:
     from core.twin_engine import twin_health_router as _twin_health_router
@@ -533,6 +630,21 @@ async def extract_stream(
 # ═══════════════════════════════════════════════════════════════════════════
 # Non-streaming extraction
 # ═══════════════════════════════════════════════════════════════════════════
+@mcp_router.post("/gateway/stream", tags=["mcp"])
+@limiter.limit("60/minute")
+async def mcp_gateway_stream(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    _: None = Depends(validate_mcp_scope)
+):
+    """MCP SSE gateway endpoint with authentication validation"""
+    gateway = GatewayRouter()
+    async def event_generator():
+        async for event in gateway.stream_events():
+            yield event
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
 @router.post("/api/extract", response_model=None)
 @limiter.limit("100/minute")
 async def extract(
