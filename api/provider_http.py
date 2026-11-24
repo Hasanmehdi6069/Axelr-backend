@@ -137,14 +137,11 @@ async def gemini_adapter(
     max_tokens: int,
     temp: float,
     model: str | None = None,
-    stream: bool = False,
-) -> str | AsyncIterator[str]:
+) -> str:
     if not GEMINI_API_KEY:
         raise Exception("GEMINI_API_KEY missing")
     model_name = model or (GEMINI_MODELS[0] if GEMINI_MODELS else "gemini-1.5-flash")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
-    if stream:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:streamGenerateContent?key={GEMINI_API_KEY}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -161,33 +158,6 @@ async def gemini_adapter(
             )
         ],
     }
-    if stream:
-        async def _gemini_stream():
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, headers={"Content-Type": "application/json"}, json=payload) as resp:
-                    if resp.status >= 400:
-                        err = await resp.text()
-                        raise Exception(f"Gemini stream failed: {err[:200]}")
-                    buffer = ""
-                    async for chunk in resp.content.iter_chunked(1024):
-                        buffer += chunk.decode("utf-8")
-                        while "\n" in buffer:
-                            line, buffer = buffer.split("\n", 1)
-                            line = line.strip()
-                            if not line or line.startswith("[") or line.startswith("]"):
-                                continue
-                            if line.startswith("data: "):
-                                data = line[6:]
-                                try:
-                                    json_data = json.loads(data)
-                                    if "candidates" in json_data and len(json_data["candidates"]) > 0:
-                                        parts = json_data["candidates"][0].get("content", {}).get("parts", [])
-                                        for part in parts:
-                                            if "text" in part and part["text"]:
-                                                yield part["text"]
-                                except Exception:
-                                    continue
-        return _gemini_stream()
     data = await _post_json(url, {"Content-Type": "application/json"}, payload)
     try:
         return data["candidates"][0]["content"]["parts"][0]["text"]
@@ -200,8 +170,7 @@ async def cloudflare_adapter(
     max_tokens: int,
     temp: float,
     model: str | None = None,
-    stream: bool = False,
-) -> str | AsyncIterator[str]:
+) -> str:
     if not CLOUDFLARE_API_KEY or not CLOUDFLARE_ACCOUNT_ID:
         raise Exception("Cloudflare credentials missing")
     url = f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/{model or CLOUDFLARE_MODEL}"
@@ -209,12 +178,12 @@ async def cloudflare_adapter(
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
         "temperature": temp,
-        "stream": stream,
     }
-    headers = {"Authorization": f"Bearer {CLOUDFLARE_API_KEY}", "Content-Type": "application/json"}
-    if stream:
-        return _post_stream(url, headers, payload)
-    data = await _post_json(url, headers, payload)
+    data = await _post_json(
+        url,
+        {"Authorization": f"Bearer {CLOUDFLARE_API_KEY}", "Content-Type": "application/json"},
+        payload,
+    )
     return data.get("result", {}).get("response", "")
 
 
