@@ -31,12 +31,17 @@ load_dotenv(override=False)
 
 _ENV = (os.getenv("ENV") or "dev").lower()
 _SECRET = (os.getenv("JWT_SECRET") or "").strip()
+_SECRET_PREV = (os.getenv("JWT_SECRET_PREV") or "").strip()
 _IS_PROD = _ENV not in ("dev", "local", "test", "development")
 
 if _IS_PROD and len(_SECRET) < 32:
     raise RuntimeError("FATAL: JWT_SECRET must be set (>=32 chars) in production. Refusing to boot.")
 if not _IS_PROD and not _SECRET:
     os.environ["JWT_SECRET"] = "dev-insecure-secret-do-not-use-in-prod"
+
+JWT_SECRETS = [_SECRET]
+if _SECRET_PREV and _SECRET_PREV != _SECRET:
+    JWT_SECRETS.insert(0, _SECRET_PREV)
 
 logger = logging.getLogger("axelr")
 
@@ -64,38 +69,56 @@ if "redis://" in _upstash_raw:
         REDIS_URL = REDIS_URL or _m.group(0)
 
 
-# ── AI provider API keys ─────────────────────────────────────────────────────
+# ── AI provider API keys (lazy-loaded) ──────────────────────────────────────
+# Provider API keys are loaded on-demand via get_provider_key() to prevent
+# memory exposure of all secrets simultaneously. Only use these accessors:
+#   get_provider_key("groq"), get_provider_key("gemini"), etc.
 
-GROQ_API_KEY = (os.getenv("GROQ_API_KEY") or "").strip()
-CLOUDFLARE_API_KEY = (os.getenv("CLOUDFLARE_API_KEY") or "").strip()
-CLOUDFLARE_ACCOUNT_ID = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
-# ── Cloudflare R2 / KV (required by api/integrations.py) ─────────────────────
+_PROVIDER_KEY_CACHE: dict[str, str] = {}
+
+def get_provider_key(provider_name: str) -> str:
+    """Lazy-load provider API key from environment. Returns empty string if not set."""
+    if provider_name in _PROVIDER_KEY_CACHE:
+        return _PROVIDER_KEY_CACHE[provider_name]
+
+    env_var_map = {
+        "groq": "GROQ_API_KEY",
+        "cloudflare": "CLOUDFLARE_API_KEY",
+        "cloudflare_account_id": "CLOUDFLARE_ACCOUNT_ID",
+        "openrouter": "OPENROUTER_API_KEY",
+        "huggingface": "HUGGINGFACE_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "mistral": "MISTRAL_API_KEY",
+        "github_models": "GITHUB_MODELS_TOKEN",
+        "nrouter": "NROUTER_API_KEY",
+        "text_cortex": "TEXT_CORTEX_API_KEY",
+        "nara_router": "NARAROUTER_API_KEY",
+        "bazaarlink": "BAZAARLINK_API_KEY",
+        "siliconflow": "SILICONFLOW_API_KEY",
+        "agnes_ai": "AGNES_API_KEY",
+        "ollama_cloud": "OLLAMA_API_KEY",
+        "anyapi": "ANYAPI_API_KEY",
+        "modelscope": "MODELSCOPE_API_KEY",
+        "ovhcloud": "OVHCLOUD_API_KEY",
+        "requesty": "REQUESTY_API_KEY",
+        "manifest": "MANIFEST_API_KEY",
+        "glama": "GLAMA_API_KEY",
+        "zhipuai": "ZAI_API_KEY",
+        "teamorouter": "TEAMOROUTER_API_KEY",
+        "qoder": "QODER_API_KEY",
+        "free_llm_gateway": "FREE_LLM_GATEWAY_URL",
+    }
+
+    env_var = env_var_map.get(provider_name, provider_name.upper().replace("-", "_") + "_API_KEY")
+    value = (os.getenv(env_var) or "").strip()
+    _PROVIDER_KEY_CACHE[provider_name] = value
+    return value
+
+# Cloudflare R2 / KV (required by api/integrations.py)
 CLOUDFLARE_R2_ACCESS_KEY_ID = (os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID") or "").strip()
 CLOUDFLARE_R2_SECRET_ACCESS_KEY = (os.getenv("CLOUDFLARE_R2_SECRET_ACCESS_KEY") or "").strip()
 CLOUDFLARE_R2_BUCKET = (os.getenv("CLOUDFLARE_R2_BUCKET") or "").strip()
 CLOUDFLARE_KV_NAMESPACE_ID = (os.getenv("CLOUDFLARE_KV_NAMESPACE_ID") or "").strip()
-
-
-OPENROUTER_API_KEY = (os.getenv("OPENROUTER_API_KEY") or "").strip()
-HF_API_KEY = (os.getenv("HUGGINGFACE_API_KEY") or "").strip()
-GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
-MISTRAL_API_KEY = (os.getenv("MISTRAL_API_KEY") or "").strip()
-GITHUB_MODELS_TOKEN = (os.getenv("GITHUB_MODELS_TOKEN") or "").strip()
-NROUTER_API_KEY = (os.getenv("NROUTER_API_KEY") or "").strip()
-TEXT_CORTEX_API_KEY = (os.getenv("TEXT_CORTEX_API_KEY") or "").strip()
-NARAROUTER_API_KEY = (os.getenv("NARAROUTER_API_KEY") or "").strip()
-BAZAARLINK_API_KEY = (os.getenv("BAZAARLINK_API_KEY") or "").strip()
-SILICONFLOW_API_KEY = (os.getenv("SILICONFLOW_API_KEY") or "").strip()
-AGNES_API_KEY = (os.getenv("AGNES_API_KEY") or "").strip()
-OLLAMA_API_KEY = (os.getenv("OLLAMA_API_KEY") or "").strip()
-ANYAPI_API_KEY = (os.getenv("ANYAPI_API_KEY") or "").strip()
-MODELSCOPE_API_KEY = (os.getenv("MODELSCOPE_API_KEY") or "").strip()
-OVHCLOUD_API_KEY = (os.getenv("OVHCLOUD_API_KEY") or "").strip()
-REQUESTY_API_KEY = (os.getenv("REQUESTY_API_KEY") or "").strip()
-MANIFEST_API_KEY = (os.getenv("MANIFEST_API_KEY") or "").strip()
-GLAMA_API_KEY = (os.getenv("GLAMA_API_KEY") or "").strip()
-ZAI_API_KEY = (os.getenv("ZAI_API_KEY") or "").strip()
-TEAMOROUTER_API_KEY = (os.getenv("TEAMOROUTER_API_KEY") or "").strip()
 
 
 # ── OAuth / WebAuthn ─────────────────────────────────────────────────────────

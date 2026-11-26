@@ -68,38 +68,52 @@ async def verify_qstash_signature(request: Request) -> bool:
 
 
 def _is_url_allowed(url: str) -> bool:
+    import ipaddress
     from urllib.parse import urlparse
 
     parsed = urlparse(url)
     if parsed.scheme not in ("https",):
         return False
+
     host = parsed.hostname or ""
-    private_subnets = [
-        "10.",
-        "192.168.",
-        "172.16.",
-        "172.17.",
-        "172.18.",
-        "172.19.",
-        "172.20.",
-        "172.21.",
-        "172.22.",
-        "172.23.",
-        "172.24.",
-        "172.25.",
-        "172.26.",
-        "172.27.",
-        "172.28.",
-        "172.29.",
-        "172.30.",
-        "172.31.",
-        "127.",
-        "169.254.",
-        "localhost",
-    ]
-    if any(host.startswith(prefix) for prefix in private_subnets):
+
+    # Block cloud metadata endpoints
+    cloud_metadata_hosts = {
+        "169.254.169.254", "metadata.google.internal", "metadata",
+        "instance-data.ec2.internal", "100.100.100.200",
+        "k8s.default.svc.cluster.local", "kubernetes.default.svc",
+        "192.0.0.192", "192.0.2.0", "198.51.100.0", "203.0.113.0"
+    }
+    if host.lower() in cloud_metadata_hosts:
         return False
-    return True
+
+    # Block private and reserved IP ranges
+    private_subnet_prefixes = [
+        "10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.",
+        "172.20.", "172.21.", "172.22.", "172.23.", "172.24.", "172.25.",
+        "172.26.", "172.27.", "172.28.", "172.29.", "172.30.", "172.31.",
+        "127.", "169.254.", "localhost", "0.", "fc00:", "fe80:", "::1",
+        "fd00:", "100.64.", "192.0.0.", "192.0.2.", "198.51.100.", "203.0.113.",
+        "224.", "239.", "255.", "ff00:", "ff02:"
+    ]
+
+    # Check hostname against prefixes
+    host_lower = host.lower()
+    if any(host_lower.startswith(prefix) for prefix in private_subnet_prefixes):
+        return False
+
+    # Try to parse as IP address for comprehensive range checking
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (
+            ip.is_private or ip.is_loopback or ip.is_link_local or
+            ip.is_reserved or ip.is_multicast or ip.is_site_local
+        )
+    except ValueError:
+        # Not an IP address, additional hostname checks
+        if ".internal" in host_lower or ".local" in host_lower or ".cluster" in host_lower:
+            return False
+        return True
 
 
 async def stream_token_chunks(stream_url: str) -> AsyncIterator[list[int]]:

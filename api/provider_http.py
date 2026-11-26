@@ -107,7 +107,7 @@ async def _post_stream(
                     err[:300],
                 )
                 raise Exception(f"HTTP {resp.status}: {err[:200]}")
-            
+
             buffer = ""
             async for chunk in resp.content.iter_chunked(1024):
                 buffer += chunk.decode("utf-8")
@@ -149,7 +149,7 @@ async def gemini_adapter(
             "maxOutputTokens": max_tokens,
         },
         "safetySettings": [
-            {"category": c, "threshold": "BLOCK_NONE"}
+            {"category": c, "threshold": "BLOCK_MEDIUM_AND_ABOVE"}
             for c in (
                 "HARM_CATEGORY_HARASSMENT",
                 "HARM_CATEGORY_HATE_SPEECH",

@@ -41,6 +41,7 @@ from .config import (
     GITHUB_CLIENT_SECRET,
     GITHUB_REDIRECT_URI,
     GOOGLE_CLIENT_ID,
+    JWT_SECRETS,
     ORIGIN,
     RP_ID,
     RP_NAME,
@@ -83,10 +84,12 @@ def create_access_token(data: dict) -> str:
 
 
 def decode_token(token: str) -> dict | None:
-    try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-    except JWTError:
-        return None
+    for secret in JWT_SECRETS:
+        try:
+            return jwt.decode(token, secret, algorithms=[ALGORITHM])
+        except JWTError:
+            continue
+    return None
 
 
 # ── User provisioning ────────────────────────────────────────────────────────
