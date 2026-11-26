@@ -354,18 +354,34 @@ async def api_chat_main(
 # File helpers
 # ═══════════════════════════════════════════════════════════════════════════
 def is_allowed_file(workspace: str, filename: str, content_type: str) -> bool:
+    filename_lower = filename.lower()
+
+    # Block dangerous file extensions that can execute code
+    dangerous_extensions = {
+        ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
+        ".wsf", ".wsh", ".msi", ".msp", ".mst", ".scr", ".hta", ".cpl",
+        ".jar", ".class", ".pyc", ".pyd", ".dll", ".so", ".dylib",
+        ".sh", ".bash", ".zsh", ".fish", ".ksh", ".csh", ".tcsh"
+    }
+    if any(filename_lower.endswith(ext) for ext in dangerous_extensions):
+        return False
+
+    # Block double extension attacks (e.g., "file.pdf.exe")
+    if "." in filename_lower:
+        parts = filename_lower.split(".")
+        if len(parts) >= 3:
+            # Check if the last part is a dangerous extension
+            if parts[-1] in {ext[1:] for ext in dangerous_extensions}:
+                return False
+
     # Core workspace accepts all valid file types including code files
     if workspace == "core" or workspace is None:
         allowed_types = (
             "image/",
             "text/",
-            "application/javascript",
             "application/json",
             "application/xhtml+xml",
             "application/xml",
-            "text/x-",
-            "text/x-python",
-            "application/x-python-code",
             "application/pdf",
             "text/csv",
             "text/plain",
@@ -375,207 +391,63 @@ def is_allowed_file(workspace: str, filename: str, content_type: str) -> bool:
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
         exts = (
-            ".csv",
-            ".xls",
-            ".xlsx",
-            ".pdf",
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".gif",
-            ".bmp",
-            ".txt",
-            ".doc",
-            ".docx",
-            ".html",
-            ".htm",
-            ".css",
-            ".js",
-            ".ts",
-            ".jsx",
-            ".tsx",
-            ".vue",
-            ".svelte",
-            ".py",
-            ".ipynb",
-            ".java",
-            ".c",
-            ".cpp",
-            ".h",
-            ".hpp",
-            ".go",
-            ".rs",
-            ".rb",
-            ".php",
-            ".swift",
-            ".kt",
-            ".scala",
-            ".hs",
-            ".lua",
-            ".pl",
-            ".r",
-            ".sh",
-            ".bash",
-            ".zsh",
-            ".json",
-            ".yaml",
-            ".yml",
-            ".toml",
-            ".ini",
-            ".md",
-            ".markdown",
-            ".xml",
-            ".svg",
-            ".wasm",
-            ".webp",
+            ".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+            ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx",
+            ".tsx", ".vue", ".svelte", ".py", ".ipynb", ".java", ".c", ".cpp", ".h",
+            ".hpp", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".scala", ".hs",
+            ".lua", ".pl", ".r", ".json", ".yaml", ".yml", ".toml", ".ini", ".md",
+            ".markdown", ".xml", ".svg", ".wasm", ".webp"
         )
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+        # Require both MIME type and extension to be allowed for maximum security
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
     if workspace == "data":
         allowed_types = (
-            "image/",
-            "application/pdf",
-            "text/csv",
-            "text/plain",
+            "image/", "application/pdf", "text/csv", "text/plain",
             "application/vnd.ms-excel",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/msword",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
         exts = (".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".txt", ".doc", ".docx")
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
     if workspace == "design":
         allowed_types = (
-            "image/",
-            "text/",
-            "application/javascript",
-            "application/json",
-            "application/xhtml+xml",
-            "application/xml",
-            "text/x-",
-            "text/x-python",
-            "application/x-python-code",
+            "image/", "text/", "application/json", "application/xhtml+xml",
+            "application/xml", "application/pdf", "text/plain",
         )
         exts = (
-            ".html",
-            ".htm",
-            ".css",
-            ".js",
-            ".ts",
-            ".jsx",
-            ".tsx",
-            ".vue",
-            ".svelte",
-            ".py",
-            ".ipynb",
-            ".java",
-            ".c",
-            ".cpp",
-            ".h",
-            ".hpp",
-            ".go",
-            ".rs",
-            ".rb",
-            ".php",
-            ".swift",
-            ".kt",
-            ".scala",
-            ".hs",
-            ".lua",
-            ".pl",
-            ".r",
-            ".sh",
-            ".bash",
-            ".zsh",
-            ".json",
-            ".yaml",
-            ".yml",
-            ".toml",
-            ".ini",
-            ".md",
-            ".markdown",
-            ".txt",
-            ".xml",
-            ".svg",
-            ".wasm",
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".gif",
-            ".bmp",
-            ".webp",
+            ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte",
+            ".py", ".ipynb", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs", ".rb",
+            ".php", ".swift", ".kt", ".scala", ".hs", ".lua", ".pl", ".r", ".json",
+            ".yaml", ".yml", ".toml", ".ini", ".md", ".markdown", ".txt", ".xml",
+            ".svg", ".wasm", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"
         )
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
-    # Fallback for any other workspace - still accept all common file types
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
+    # Fallback for any other workspace - still require strict validation
     allowed_types = (
-        "image/",
-        "text/",
-        "application/javascript",
-        "application/json",
-        "application/xhtml+xml",
-        "application/xml",
-        "text/x-",
-        "text/x-python",
-        "application/x-python-code",
-        "application/pdf",
-        "text/csv",
-        "text/plain",
+        "image/", "text/", "application/json", "application/xhtml+xml",
+        "application/xml", "application/pdf", "text/csv", "text/plain",
     )
     exts = (
-        ".csv",
-        ".xls",
-        ".xlsx",
-        ".pdf",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".bmp",
-        ".txt",
-        ".doc",
-        ".docx",
-        ".html",
-        ".htm",
-        ".css",
-        ".js",
-        ".ts",
-        ".jsx",
-        ".tsx",
-        ".vue",
-        ".svelte",
-        ".py",
-        ".ipynb",
-        ".java",
-        ".c",
-        ".cpp",
-        ".h",
-        ".hpp",
-        ".go",
-        ".rs",
-        ".rb",
-        ".php",
-        ".swift",
-        ".kt",
-        ".scala",
-        ".hs",
-        ".lua",
-        ".pl",
-        ".r",
-        ".sh",
-        ".bash",
-        ".zsh",
-        ".json",
-        ".yaml",
-        ".yml",
-        ".toml",
-        ".ini",
-        ".md",
-        ".markdown",
-        ".xml",
-        ".svg",
-        ".wasm",
-        ".webp",
+        ".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+        ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx",
+        ".tsx", ".vue", ".svelte", ".py", ".ipynb", ".java", ".c", ".cpp", ".h",
+        ".hpp", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".scala", ".hs",
+        ".lua", ".pl", ".r", ".json", ".yaml", ".yml", ".toml", ".ini", ".md",
+        ".markdown", ".xml", ".svg", ".wasm", ".webp"
     )
-    return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+    has_allowed_type = content_type.startswith(allowed_types)
+    has_allowed_ext = filename_lower.endswith(exts)
+    return has_allowed_type and has_allowed_ext
 
 
 # ═══════════════════════════════════════════════════════════════════════════

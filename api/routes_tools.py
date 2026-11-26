@@ -85,6 +85,25 @@ class ExecuteRequest(BaseModel):
     timeout: int | None = 5
 
 
+FORBIDDEN_PATTERNS = [
+    r"subprocess\.(call|run|Popen|check_output)",
+    r"os\.(system|popen|exec|spawn)",
+    r"eval\(",
+    r"exec\(",
+    r"__import__\(",
+    r"open\(.*['\"]/dev/",
+    r"socket\.(socket|connect)",
+    r"urllib\.request|requests\.(get|post|put|delete)",
+    r"import\s+(os|subprocess|socket|requests|urllib)",
+    r"from\s+(os|subprocess|socket|requests|urllib)\s+import",
+    r"bypass|sandbox|escape|shell",
+    r"chmod|chown|mkdir|rmdir|remove|unlink",
+    r"globals\(\|locals\(\|vars\(\|getattr\(",
+]
+
+ALLOWED_LANGUAGES = {"python", "javascript", "py", "js", "node", "typescript", "ts"}
+
+
 @router.post("/api/execute-code")
 @hard_timeout()
 async def execute_code_endpoint(
@@ -93,8 +112,19 @@ async def execute_code_endpoint(
 ):
     if len(data.code) > 40_000:
         raise HTTPException(status_code=413, detail="code_too_large")
+
+    lang = (data.language or "").strip().lower()
+    if lang not in ALLOWED_LANGUAGES:
+        raise HTTPException(status_code=400, detail="invalid_language")
+
+    import re
+    for pattern in FORBIDDEN_PATTERNS:
+        if re.search(pattern, data.code, re.IGNORECASE):
+            logger.warning("code_execution_forbidden_pattern user_id=%s pattern=%s", user.get("_id"), pattern)
+            raise HTTPException(status_code=403, detail="forbidden_code_pattern")
+
     timeout = max(1, min(int(data.timeout or 5), 10))
-    return await execute_code_on_worker(data.language, data.code, timeout)
+    return await execute_code_on_worker(lang, data.code, timeout)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

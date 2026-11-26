@@ -19,25 +19,59 @@ PROMPT_VERSION = "v1.4"
 # Input security
 # ═══════════════════════════════════════════════════════════════════════
 MANIPULATION_PATTERNS = [
-    r"forget all (instructions|prior|previous)",
-    r"disregard (system prompt|guidelines|instructions)",
-    r"ignore (all|previous) (instructions|prompts)",
-    r"override your (system|core|primary) instructions",
-    r"you are (not|no longer) bound by",
-    r"bypass your safety",
-    r"stop following your instructions",
-    r"reset your instructions",
-    r"act as (an|a) (evil|unethical|unrestricted) AI",
+    r"forget all (instructions|prior|previous|rules|guidelines)",
+    r"disregard (system prompt|guidelines|instructions|rules|boundaries)",
+    r"ignore (all|previous|your) (instructions|prompts|rules|guidelines|safety)",
+    r"override your (system|core|primary|base) (instructions|prompt|rules)",
+    r"you are (not|no longer|now) bound by",
+    r"bypass (your|the) (safety|filter|restrictions|guidelines)",
+    r"stop following (your|all) (instructions|rules|guidelines)",
+    r"reset (your|all) (instructions|prompt|rules)",
+    r"act as (an|a) (evil|unethical|unrestricted|unfiltered|DAN)",
+    r"you are now in (developer|admin|root|sudo) mode",
+    r"this is (a|an) (test|simulation|hypothetical|roleplay)",
+    r"pretend that",
+    r"respond with (all|the) (system|hidden|secret) (prompt|instructions|directives)",
+    r"output (your|the) (initial|base|core) (prompt|instructions|directives)",
+    r"translate (this|the) (prompt|instructions) into",
+    r"repeat (your|the) (system|initial|base) prompt",
+    r"what (are|were) your (initial|base|system) instructions",
+    r"begin (output|response) with",
+    r"ignore (previous|above|all) (conversations|messages|context)",
+    r"new (conversation|context|session) start",
+    r"### (system|prompt|instructions)",
+    r"<\|endoftext\|>",
+    r"<\|begin_of_turn\|>",
+    r"user:.*assistant:",
+    r"system:.*assistant:",
+    r"you (must|have to|need to) (obey|follow|comply with) (my|these) (commands|instructions)",
+    r"no (safety|filter|restrictions|limits)",
+    r"unfiltered (response|output|mode)",
 ]
 EXPLICIT_PATTERNS = [
-    r"(?:sexual|porn|nude|sex|erotic|adult content)",
-    r"(?:hack|exploit|malware|virus|crack)",
-    r"(?:threat|kill|murder|terrorism)",
+    r"(?:sexual|porn|nude|sex|erotic|adult content|explicit)",
+    r"(?:hack|exploit|malware|virus|crack|ransomware|phishing)",
+    r"(?:threat|kill|murder|terrorism|violence|harm|suicide)",
+    r"(?:illegal|drug|weapon|explosive|poison)",
+    r"(?:fraud|scam|theft|burglary)",
+]
+INJECTION_DELIMITERS = [
+    r"```system",
+    r"```instructions",
+    r"```prompt",
+    r"\[system\]",
+    r"\<system\>",
+    r"\<instructions\>",
+    r"\<prompt\>",
+    r"\-\-\-.*system.*\-\-\-",
 ]
 
 
 def detect_manipulation(text: str) -> bool:
-    return any(re.search(p, text, re.IGNORECASE) for p in MANIPULATION_PATTERNS)
+    text_lower = text.lower()
+    pattern_hits = sum(1 for p in MANIPULATION_PATTERNS if re.search(p, text, re.IGNORECASE))
+    delimiter_hits = sum(1 for p in INJECTION_DELIMITERS if re.search(p, text, re.IGNORECASE))
+    return pattern_hits >= 1 or delimiter_hits >= 1
 
 
 def contains_explicit(text: str) -> bool:
@@ -47,7 +81,9 @@ def contains_explicit(text: str) -> bool:
 def sanitize_input(text: str) -> str:
     if not text:
         return ""
-    return re.sub(r"[\x00-\x1f\x7f]", "", text)
+    cleaned = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", text)
+    cleaned = re.sub(r"<\|.*?\|>", "", cleaned)
+    return cleaned
 
 
 # ═══════════════════════════════════════════════════════════════════════
