@@ -89,7 +89,8 @@ def prefix_miss(workspace: str = "core", tier: str = "free") -> None:
 # ═══════════════════════════════════════════════════════════════════════════
 # §2 — Prefix cache
 # ═══════════════════════════════════════════════════════════════════════════
-_PREFIX_TTL_S = int(os.getenv("PREFIX_CACHE_TTL_S", "3600"))
+prefix_ttl_str = os.getenv("PREFIX_CACHE_TTL_S", "3600")
+_PREFIX_TTL_S = int(prefix_ttl_str) if prefix_ttl_str else 3600
 
 
 def _prefix_hash(*parts: str) -> str:
@@ -159,9 +160,12 @@ def measure_hit(prefix_id: str) -> None:
 # ═══════════════════════════════════════════════════════════════════════════
 # §3 — Semantic cache (Cloudflare Vectorize, exact-match LRU fallback)
 # ═══════════════════════════════════════════════════════════════════════════
-_LOCAL_MAX = int(os.getenv("SEMANTIC_CACHE_MAX_ENTRIES", "2000"))
-_LOCAL_TTL = int(os.getenv("SEMANTIC_CACHE_TTL", "3600"))
-_DEFAULT_MIN_SCORE = float(os.getenv("SEMANTIC_CACHE_MIN_SCORE", "0.85"))
+local_max_str = os.getenv("SEMANTIC_CACHE_MAX_ENTRIES", "2000")
+_LOCAL_MAX = int(local_max_str) if local_max_str else 2000
+local_ttl_str = os.getenv("SEMANTIC_CACHE_TTL", "3600")
+_LOCAL_TTL = int(local_ttl_str) if local_ttl_str else 3600
+default_min_score_str = os.getenv("SEMANTIC_CACHE_MIN_SCORE", "0.85")
+_DEFAULT_MIN_SCORE = float(default_min_score_str) if default_min_score_str else 0.85
 
 
 @dataclass(slots=True)

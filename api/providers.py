@@ -54,6 +54,7 @@ from .config import (
     TEAMOROUTER_API_KEY,
     TEAMOROUTER_MODEL,
     ZAI_API_KEY,
+    get_provider_key,
 )
 from .provider_http import PROVIDER_HTTP
 from .state import state

@@ -115,23 +115,50 @@ _IS_WSL = _detect_wsl()
 # Tunables
 # ═══════════════════════════════════════════════════════════════════════════
 _DEFAULT_THREADS = str(max(1, (os.cpu_count() or 2) // 2))
-_MAX_PROMPT_CHARS = int(os.getenv("TWIN_MAX_PROMPT_CHARS", "2400"))
-_FAST_PARALLEL = int(os.getenv("TWIN_FAST_PARALLEL", "2"))
-_ELITE_PARALLEL = int(os.getenv("TWIN_ELITE_PARALLEL", "1"))
-_FAST_THREADS = int(os.getenv("TWIN_FAST_THREADS", _DEFAULT_THREADS))
-_ELITE_THREADS = int(os.getenv("TWIN_ELITE_THREADS", _DEFAULT_THREADS))
-_FAST_TIMEOUT_S = float(os.getenv("TWIN_FAST_TIMEOUT_S", "35"))
-_ELITE_TIMEOUT_S = float(os.getenv("TWIN_ELITE_TIMEOUT_S", "90"))
-_LOAD_READY_S = float(os.getenv("TWIN_LOAD_READY_S", "12"))
-_WARMUP_TIMEOUT_S = float(os.getenv("TWIN_WARMUP_TIMEOUT_S", "5"))
-_IDLE_EVICT_ELITE_S = float(os.getenv("TWIN_IDLE_EVICT_ELITE_S", "420"))
+max_prompt_str = os.getenv("TWIN_MAX_PROMPT_CHARS", "2400")
+_MAX_PROMPT_CHARS = int(max_prompt_str) if max_prompt_str else 2400
+
+fast_parallel_str = os.getenv("TWIN_FAST_PARALLEL", "2")
+_FAST_PARALLEL = int(fast_parallel_str) if fast_parallel_str else 2
+
+elite_parallel_str = os.getenv("TWIN_ELITE_PARALLEL", "1")
+_ELITE_PARALLEL = int(elite_parallel_str) if elite_parallel_str else 1
+
+fast_threads_str = os.getenv("TWIN_FAST_THREADS", _DEFAULT_THREADS)
+_FAST_THREADS = int(fast_threads_str) if fast_threads_str else int(_DEFAULT_THREADS)
+
+elite_threads_str = os.getenv("TWIN_ELITE_THREADS", _DEFAULT_THREADS)
+_ELITE_THREADS = int(elite_threads_str) if elite_threads_str else int(_DEFAULT_THREADS)
+
+fast_timeout_str = os.getenv("TWIN_FAST_TIMEOUT_S", "35")
+_FAST_TIMEOUT_S = float(fast_timeout_str) if fast_timeout_str else 35.0
+
+elite_timeout_str = os.getenv("TWIN_ELITE_TIMEOUT_S", "90")
+_ELITE_TIMEOUT_S = float(elite_timeout_str) if elite_timeout_str else 90.0
+
+load_ready_str = os.getenv("TWIN_LOAD_READY_S", "12")
+_LOAD_READY_S = float(load_ready_str) if load_ready_str else 12.0
+
+warmup_timeout_str = os.getenv("TWIN_WARMUP_TIMEOUT_S", "5")
+_WARMUP_TIMEOUT_S = float(warmup_timeout_str) if warmup_timeout_str else 5.0
+
+idle_evict_str = os.getenv("TWIN_IDLE_EVICT_ELITE_S", "420")
+_IDLE_EVICT_ELITE_S = float(idle_evict_str) if idle_evict_str else 420.0
+
 _REQUIRE_REAL = os.getenv("HOT_SWAP_REQUIRE_REAL", "0") == "1"
-_RSS_SOFT_CAP_MB = int(os.getenv("TWIN_RSS_SOFT_CAP_MB", "380"))
-_DUAL_MIN_MB = int(os.getenv("TWIN_DUAL_MIN_RAM_MB", "1400"))
+
+rss_cap_str = os.getenv("TWIN_RSS_SOFT_CAP_MB", "380")
+_RSS_SOFT_CAP_MB = int(rss_cap_str) if rss_cap_str else 380
+
+dual_min_str = os.getenv("TWIN_DUAL_MIN_RAM_MB", "1400")
+_DUAL_MIN_MB = int(dual_min_str) if dual_min_str else 1400
+
 _MLOCK = os.getenv("TWIN_MLOCK", "0" if _IS_MACOS else "1") == "1"
 _FLASH_ATTN = os.getenv("TWIN_FLASH_ATTN", "0") == "1"
 _NO_MMAP = os.getenv("TWIN_NO_MMAP", "1") == "1"
-_UNHEALTHY_COOLDOWN = float(os.getenv("TWIN_UNHEALTHY_COOLDOWN_S", "30"))
+
+unhealthy_cooldown_str = os.getenv("TWIN_UNHEALTHY_COOLDOWN_S", "30")
+_UNHEALTHY_COOLDOWN = float(unhealthy_cooldown_str) if unhealthy_cooldown_str else 30.0
 _ADAPTIVE_MIN_SAMPLES = 5
 _ADAPTIVE_RING = 32
 _PAID_TIERS = frozenset({"pro", "business", "elite", "paid"})

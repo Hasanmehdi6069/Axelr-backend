@@ -68,9 +68,14 @@ NEON_DSN = os.getenv("NEON_DATABASE_URL") or ""
 MONGODB_URI = os.getenv("MONGODB_URI") or os.getenv("MONGO_URL") or ""
 MONGODB_DB = os.getenv("MONGODB_DB", "axelr")
 
-GUEST_IDLE_TTL_S = int(os.getenv("GUEST_IDLE_TTL_S", str(24 * 3600)))
-CHAT_TTL_DAYS = int(os.getenv("CHAT_TTL_DAYS", "90"))
-WAL_ORPHAN_GRACE_S = int(os.getenv("WAL_ORPHAN_GRACE_S", "300"))
+guest_ttl_str = os.getenv("GUEST_IDLE_TTL_S", str(24 * 3600))
+GUEST_IDLE_TTL_S = int(guest_ttl_str) if guest_ttl_str else 24 * 3600
+
+chat_ttl_str = os.getenv("CHAT_TTL_DAYS", "90")
+CHAT_TTL_DAYS = int(chat_ttl_str) if chat_ttl_str else 90
+
+wal_grace_str = os.getenv("WAL_ORPHAN_GRACE_S", "300")
+WAL_ORPHAN_GRACE_S = int(wal_grace_str) if wal_grace_str else 300
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -484,7 +484,8 @@ _CF_ACCT = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
 _CF_KEY = (os.getenv("CLOUDFLARE_API_KEY") or "").strip()
 _CF_EMBED_MODEL = os.getenv("CF_EMBED_MODEL", "@cf/baai/bge-small-en-v1.5").strip()
 _CF_EMBED_URL = "https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{model}"
-_CF_EMBED_TIMEOUT_S = float(os.getenv("CF_EMBED_TIMEOUT_S", "15.0"))
+cf_embed_timeout_str = os.getenv("CF_EMBED_TIMEOUT_S", "15.0")
+_CF_EMBED_TIMEOUT_S = float(cf_embed_timeout_str) if cf_embed_timeout_str else 15.0
 
 
 async def cf_embed_batch(

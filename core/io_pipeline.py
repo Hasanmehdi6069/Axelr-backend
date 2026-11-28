@@ -42,8 +42,10 @@ logger = logging.getLogger("axelr.io")
 # ═══════════════════════════════════════════════════════════════════════════
 WORKER_URL = (os.getenv("WORKER_URL") or os.getenv("DATA_WORKER_URL") or "").strip().rstrip("/")
 WORKER_API_KEY = (os.getenv("WORKER_API_KEY") or "").strip()
-DEFAULT_TIMEOUT_S = float(os.getenv("WORKER_TIMEOUT_SECONDS", "10.0"))
-MAX_RETRIES = max(0, int(os.getenv("WORKER_MAX_RETRIES", "2")))
+timeout_str = os.getenv("WORKER_TIMEOUT_SECONDS", "10.0")
+DEFAULT_TIMEOUT_S = float(timeout_str) if timeout_str else 10.0
+retries_str = os.getenv("WORKER_MAX_RETRIES", "2")
+MAX_RETRIES = max(0, int(retries_str) if retries_str else 2)
 BACKOFF_BASE_S = 0.35
 MAX_CODE_BYTES = 64 * 1024
 

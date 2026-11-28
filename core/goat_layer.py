@@ -38,8 +38,10 @@ _VERSION = "1.0"
 
 _ENABLE_PIPELINE = os.getenv("AXELR_GOAT_PIPELINE", "true").lower() in ("1", "true", "yes")
 _ENABLE_REFLECTION_LLM = os.getenv("AXELR_GOAT_REFLECTION_LLM", "false").lower() in ("1", "true", "yes")
-_MAX_PIPELINE_CALLS = max(1, int(os.getenv("AXELR_GOAT_MAX_CALLS", "4")))
-_REFLECT_SEVERITY_GATE = float(os.getenv("AXELR_GOAT_REFLECT_GATE", "0.5"))
+max_pipeline_str = os.getenv("AXELR_GOAT_MAX_CALLS", "4")
+_MAX_PIPELINE_CALLS = max(1, int(max_pipeline_str) if max_pipeline_str else 4)
+reflect_gate_str = os.getenv("AXELR_GOAT_REFLECT_GATE", "0.5")
+_REFLECT_SEVERITY_GATE = float(reflect_gate_str) if reflect_gate_str else 0.5
 
 
 # ═══════════════════════════════════════════════════════════════════════════
