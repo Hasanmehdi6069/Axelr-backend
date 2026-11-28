@@ -49,11 +49,16 @@ logger = logging.getLogger("axelr.gateway")
 __version__ = "4.0.0"
 
 # ── Config ────────────────────────────────────────────────────────────
-GATEWAY_TIMEOUT_MS = int(os.getenv("GATEWAY_TIMEOUT_MS", "4000"))
-GATEWAY_CONNECT_TIMEOUT_S = float(os.getenv("GATEWAY_CONNECT_TIMEOUT_S", "3.0"))
-GATEWAY_FAILURE_THRESHOLD = int(os.getenv("GATEWAY_FAILURE_THRESHOLD", "3"))
-GATEWAY_COOLDOWN_S = float(os.getenv("GATEWAY_COOLDOWN_S", "45.0"))
-GATEWAY_MAX_COOLDOWN_S = float(os.getenv("GATEWAY_MAX_COOLDOWN_S", "600.0"))
+gateway_timeout_str = os.getenv("GATEWAY_TIMEOUT_MS", "4000")
+GATEWAY_TIMEOUT_MS = int(gateway_timeout_str) if gateway_timeout_str else 4000
+gateway_connect_timeout_str = os.getenv("GATEWAY_CONNECT_TIMEOUT_S", "3.0")
+GATEWAY_CONNECT_TIMEOUT_S = float(gateway_connect_timeout_str) if gateway_connect_timeout_str else 3.0
+gateway_failure_threshold_str = os.getenv("GATEWAY_FAILURE_THRESHOLD", "3")
+GATEWAY_FAILURE_THRESHOLD = int(gateway_failure_threshold_str) if gateway_failure_threshold_str else 3
+gateway_cooldown_str = os.getenv("GATEWAY_COOLDOWN_S", "45.0")
+GATEWAY_COOLDOWN_S = float(gateway_cooldown_str) if gateway_cooldown_str else 45.0
+gateway_max_cooldown_str = os.getenv("GATEWAY_MAX_COOLDOWN_S", "600.0")
+GATEWAY_MAX_COOLDOWN_S = float(gateway_max_cooldown_str) if gateway_max_cooldown_str else 600.0
 
 
 def _env(name: str, default: str = "") -> str:

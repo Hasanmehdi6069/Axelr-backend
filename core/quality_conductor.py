@@ -58,17 +58,30 @@ _VERSION = "1.2"
 RouteFn = Callable[..., Awaitable[dict[str, Any]]]
 
 # ── Config ─────────────────────────────────────────────────────────────
-_MAX_EXTRA_CALLS = max(0, int(os.getenv("AXELR_CONDUCTOR_MAX_CALLS", "3")))
-_DEADLINE_S = float(os.getenv("AXELR_CONDUCTOR_DEADLINE_S", "25.0"))
+max_calls_str = os.getenv("AXELR_CONDUCTOR_MAX_CALLS", "3")
+_MAX_EXTRA_CALLS = max(0, int(max_calls_str) if max_calls_str else 3)
+
+deadline_str = os.getenv("AXELR_CONDUCTOR_DEADLINE_S", "25.0")
+_DEADLINE_S = float(deadline_str) if deadline_str else 25.0
+
 _ENABLE_MEMO = os.getenv("AXELR_CONDUCTOR_MEMO", "true").lower() in ("1", "true", "yes")
-_MEMO_MAX = max(16, int(os.getenv("AXELR_CONDUCTOR_MEMO_SIZE", "128")))
+
+memo_size_str = os.getenv("AXELR_CONDUCTOR_MEMO_SIZE", "128")
+_MEMO_MAX = max(16, int(memo_size_str) if memo_size_str else 128)
+
 _TEMP_OVERRIDE = os.getenv("AXELR_CONDUCTOR_TUNE_TEMP", "false").lower() in ("1", "true", "yes")
 _ENABLE_BILINGUAL = os.getenv("AXELR_CONDUCTOR_BILINGUAL", "true").lower() in ("1", "true", "yes")
 _ENABLE_CONSENSUS = os.getenv("AXELR_CONDUCTOR_CONSENSUS", "true").lower() in ("1", "true", "yes")
 _ENABLE_SPLIT = os.getenv("AXELR_CONDUCTOR_SPLIT", "false").lower() in ("1", "true", "yes")
-_CIRCUIT_WINDOW_S = float(os.getenv("AXELR_CONDUCTOR_CIRCUIT_WINDOW_S", "60.0"))
-_CIRCUIT_COOLDOWN_S = float(os.getenv("AXELR_CONDUCTOR_CIRCUIT_COOLDOWN_S", "300.0"))
-_CIRCUIT_FAIL_THRESH = max(1, int(os.getenv("AXELR_CONDUCTOR_CIRCUIT_FAILS", "2")))
+
+circuit_window_str = os.getenv("AXELR_CONDUCTOR_CIRCUIT_WINDOW_S", "60.0")
+_CIRCUIT_WINDOW_S = float(circuit_window_str) if circuit_window_str else 60.0
+
+circuit_cooldown_str = os.getenv("AXELR_CONDUCTOR_CIRCUIT_COOLDOWN_S", "300.0")
+_CIRCUIT_COOLDOWN_S = float(circuit_cooldown_str) if circuit_cooldown_str else 300.0
+
+circuit_fails_str = os.getenv("AXELR_CONDUCTOR_CIRCUIT_FAILS", "2")
+_CIRCUIT_FAIL_THRESH = max(1, int(circuit_fails_str) if circuit_fails_str else 2)
 _TRACE_MAX = 40
 
 # ── Tier budgets and paths (mutually exclusive) ────────────────────────

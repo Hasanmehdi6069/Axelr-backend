@@ -256,7 +256,8 @@ class StreamQualityGate:
 # §5 — Local-first hedge race
 # ═══════════════════════════════════════════════════════════════════════════
 _ENABLE_HEDGE = os.getenv("AXELR_ELITE_HEDGE", "true").lower() in ("1", "true", "yes")
-_HEDGE_LOCAL_MS = float(os.getenv("AXELR_ELITE_HEDGE_LOCAL_MS", "450"))
+hedge_local_ms_str = os.getenv("AXELR_ELITE_HEDGE_LOCAL_MS", "450")
+_HEDGE_LOCAL_MS = float(hedge_local_ms_str) if hedge_local_ms_str else 450.0
 
 
 def hedge_wrap(
@@ -421,8 +422,10 @@ def canonical_system(workspace: str, tier: str) -> str:
 # §7 — P95-based max_tokens trim
 # ═══════════════════════════════════════════════════════════════════════════
 _ENABLE_TRIM = os.getenv("AXELR_ELITE_TOKEN_TRIM", "true").lower() in ("1", "true", "yes")
-_TRIM_MIN_SAMPLES = int(os.getenv("AXELR_ELITE_TRIM_MIN_N", "8"))
-_TRIM_HEADROOM = float(os.getenv("AXELR_ELITE_TRIM_HEADROOM", "1.30"))
+trim_min_samples_str = os.getenv("AXELR_ELITE_TRIM_MIN_N", "8")
+_TRIM_MIN_SAMPLES = int(trim_min_samples_str) if trim_min_samples_str else 8
+trim_headroom_str = os.getenv("AXELR_ELITE_TRIM_HEADROOM", "1.30")
+_TRIM_HEADROOM = float(trim_headroom_str) if trim_headroom_str else 1.30
 _TOKEN_HISTORY: dict[tuple[str, str], list[int]] = {}
 
 

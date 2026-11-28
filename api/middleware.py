@@ -75,7 +75,7 @@ MONITOR_PATHS = frozenset(
 LIVENESS_PATHS = ("/ping", "/livez", "/healthz", "/api/live", "/api/ping")
 READINESS_PATHS = ("/health", "/api/health", "/status", "/api/status", "/readyz", "/api/ready")
 
-MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", str(60 * 1024 * 1024)))
+MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES") or str(60 * 1024 * 1024))
 
 # ═══════════════════════════════════════════════════════════════════════════
 # PII vault (Stage 3.2) + Stream-Heal buffer (Stage 3.3)

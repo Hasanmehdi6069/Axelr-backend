@@ -12,7 +12,7 @@ from .routes_tools import router as tools_router
 from .auth import router as auth_router
 app = FastAPI(lifespan=lifespan, title="AXELR API", version="27.0")
 
-register_middleware(app, allowed_origins=[ORIGIN, "http://localhost:3000"])
+register_middleware(app, allowed_origins=[ORIGIN, "http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:5173"])
 register_exception_handlers(app)
 
 app.include_router(ops_router)

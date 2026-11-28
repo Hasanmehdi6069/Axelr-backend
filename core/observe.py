@@ -43,7 +43,8 @@ logger = logging.getLogger("axelr.observe")
 # ═══════════════════════════════════════════════════════════════════════════
 # §1 — TraceRing
 # ═══════════════════════════════════════════════════════════════════════════
-_RING_SIZE = int(os.getenv("AXELR_TRACE_RING_SIZE", "128"))
+ring_size_str = os.getenv("AXELR_TRACE_RING_SIZE", "128")
+_RING_SIZE = int(ring_size_str) if ring_size_str else 128
 _RING_ENABLED = _RING_SIZE > 0
 
 
@@ -159,7 +160,8 @@ def trace_scope(rid: str, workspace: str, intent: str, **summary: Any):
 # ═══════════════════════════════════════════════════════════════════════════
 _OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
 _OTLP_SERVICE = os.getenv("OTEL_SERVICE_NAME", "axelr")
-_OTLP_QUEUE_CAP = int(os.getenv("AXELR_OTEL_QUEUE_CAP", "2000"))
+queue_cap_str = os.getenv("AXELR_OTEL_QUEUE_CAP", "2000")
+_OTLP_QUEUE_CAP = int(queue_cap_str) if queue_cap_str else 2000
 _OTLP_PARENT_LRU = 256
 _OTLP_ENABLED = bool(_OTLP_ENDPOINT)
 _OTLP_OK = False
