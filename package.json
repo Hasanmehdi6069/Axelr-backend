@@ -1,16 +1,12 @@
 {
+  "name": "axelr-backend",
+  "version": "1.0.0",
+  "description": "AXELR AI Backend - Hackathon Demo Engine",
+  "main": "hackathons/demo_engine/demo-master.js",
   "scripts": {
-    "test:providers": "python scripts/provider_certification_harness.py",
-    "test:local-models": "playwright test tests/local-models/",
-    "certify": "npm run test:providers && npm run test:local-models"
+    "demo": "node hackathons/demo_engine/demo-master.js"
   },
   "dependencies": {
-    "ws": "^8.23.0",
-    "aiohttp": "^3.9.0",
-    "httpx": "^0.25.0"
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@playwright/test": "^1.40.0"
+    "ws": "^8.23.1"
   }
 }

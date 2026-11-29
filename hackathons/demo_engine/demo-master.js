@@ -388,34 +388,44 @@ async function checkModule(name, index, total) {
 async function runTestSuites() {
   const testSuites = [
     {
-      name: 'bharat_metrics',
-      label: 'Bharat Metrics Suite',
-      icon: '📊',
-      path: 'tests/hackathons/bharat/test_bharat_metrics.py',
-    },
-    {
-      name: 'bharat_civic',
-      label: 'Bharat Civic Hard Tests',
-      icon: '🛡️',
-      path: 'tests/hackathons/bharat/test_bharat_civic.py',
-    },
-    {
-      name: 'bharat_stress',
-      label: 'Bharat Stress Suite',
-      icon: '⚡',
-      path: 'tests/hackathons/bharat/test_bharat_stress.py',
-    },
-    {
       name: 'flagsmith_stress',
       label: 'Flagsmith Stress Suite',
       icon: '🚩',
+      category: 'Test · concurrency',
+      desc: '10,000+ concurrent users, network failure resilience, auto-rollback safety',
       path: 'tests/hackathons/flagsmith_release_agent/test_master_stress.py',
     },
     {
       name: 'flagsmith_adversarial',
       label: 'Flagsmith Adversarial Suite',
       icon: '💥',
+      category: 'Test · edge cases',
+      desc: 'Approval gate impenetrability, extreme concurrency storm, corruption resistance',
       path: 'tests/hackathons/flagsmith_release_agent/test_master_adversarial.py',
+    },
+    {
+      name: 'bharat_metrics',
+      label: 'Bharat Metrics Suite',
+      icon: '📊',
+      category: 'Test · 20 seed cases',
+      desc: 'Metrics verification, extraction accuracy, determinism',
+      path: 'tests/hackathons/bharat/test_bharat_metrics.py',
+    },
+    {
+      name: 'bharat_civic',
+      label: 'Bharat Civic Hard Tests',
+      icon: '🛡️',
+      category: 'Test · edge cases',
+      desc: 'Extraction edge cases, SQLi protection, invariants',
+      path: 'tests/hackathons/bharat/test_bharat_civic.py',
+    },
+    {
+      name: 'bharat_stress',
+      label: 'Bharat Stress Suite',
+      icon: '⚡',
+      category: 'Test · concurrency',
+      desc: '100 concurrent ingests, chaos simulation, rate limits',
+      path: 'tests/hackathons/bharat/test_bharat_stress.py',
     },
   ];
 
@@ -533,7 +543,7 @@ print("__AXELR__" + json.dumps({
 }
 
 async function runFullDemo() {
-  const total = ctx.modules.length + 3; // modules + 3 test suites
+  const total = ctx.modules.length + 5; // modules + 5 test suites
   S.demoStart = Date.now();
   broadcast('demo_start', { total, startedAt: S.demoStart });
   console.log(`\n${A.G}${A.B}▶ DEMO START — ${ctx.modules.length} modules + 3 test suites${A.R}\n`);
@@ -644,14 +654,14 @@ async function main() {
   ctx.projectRoot = process.cwd();
   ctx.root = findModulesRoot();
   ctx.modules = discoverModules(ctx.root);
-  S.total = ctx.modules.length + 3; // modules + 3 test suites
+  S.total = ctx.modules.length + 5; // modules + 5 test suites
 
   console.log(`${A.G}[discovery]${A.R} Found ${ctx.modules.length} modules:`);
   ctx.modules.forEach((m, i) => {
     const meta = META[m] || { label: m, icon: '📦' };
     console.log(`  ${String(i + 1).padStart(2, '0')}. ${meta.icon} ${meta.label}`);
   });
-  console.log(`  + 3 test suites (metrics, civic, stress)`);
+  console.log(`  + 5 test suites (flagsmith_stress, flagsmith_adversarial, metrics, civic, stress)`);
 
   // Start WebSocket
   if (!startWebSocket()) process.exit(1);
@@ -667,6 +677,20 @@ async function main() {
       desc: META[m]?.desc || 'Health check',
     })),
     testSuites: [
+      {
+        name: 'flagsmith_stress',
+        label: 'Flagsmith Stress Suite',
+        icon: '🚩',
+        category: 'Test · concurrency',
+        desc: '10,000+ concurrent users, network failure resilience, auto-rollback safety',
+      },
+      {
+        name: 'flagsmith_adversarial',
+        label: 'Flagsmith Adversarial Suite',
+        icon: '💥',
+        category: 'Test · edge cases',
+        desc: 'Approval gate impenetrability, extreme concurrency storm, corruption resistance',
+      },
       {
         name: 'bharat_metrics',
         label: 'Bharat Metrics Suite',
