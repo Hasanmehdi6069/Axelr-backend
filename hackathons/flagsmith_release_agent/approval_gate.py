@@ -32,6 +32,7 @@ class ExperimentSummary:
     total_samples: int
     error_rate_threshold: float = 5.0
     requires_approval: bool = True
+    error_rate_threshold_breached: bool = False
 
 
 class ApprovalGate:
@@ -42,19 +43,21 @@ class ApprovalGate:
         self._lock = asyncio.Lock()
 
     async def analyze_experiment_results(self, flag_name: str, results: Dict[str, Any]) -> ExperimentSummary:
+        error_rate_breached = False
+        for variant_name, variant_metrics in results.get("variants", {}).items():
+            if variant_metrics.get("error_rate", 0) > self.max_error_threshold_pct:
+                error_rate_breached = True
+                break
+
         summary = ExperimentSummary(
             flag_name=flag_name,
             current_traffic_percentage=results.get("current_traffic", 10),
             variants=results.get("variants", {}),
             winning_variant=results.get("summary", {}).get("winning_variant", "control"),
             performance_gain_pct=results.get("summary", {}).get("performance_gain", 0.0),
-            total_samples=results.get("summary", {}).get("total_samples", 0)
+            total_samples=results.get("summary", {}).get("total_samples", 0),
+            error_rate_threshold_breached=error_rate_breached
         )
-
-        for variant_name, variant_metrics in summary.variants.items():
-            if variant_metrics.get("error_rate", 0) > self.max_error_threshold_pct:
-                summary.error_rate_threshold_breached = True
-                break
 
         async with self._lock:
             self._pending_approvals[flag_name] = summary
