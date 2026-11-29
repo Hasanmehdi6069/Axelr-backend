@@ -8,8 +8,8 @@ import asyncio
 import sys
 import time
 from dotenv import load_dotenv
-from flag_lifecycle_engine import FlagLifecycleEngine
-from telemetry_simulator import SimulationConfig
+from .flag_lifecycle_engine import FlagLifecycleEngine
+from .telemetry_simulator import SimulationConfig
 
 load_dotenv()
 
