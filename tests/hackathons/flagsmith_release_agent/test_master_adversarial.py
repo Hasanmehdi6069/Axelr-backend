@@ -9,7 +9,8 @@ import asyncio
 import time
 import pytest
 import sys
-sys.path.insert(0, 'hackathons/flagsmith-release-agent')
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../..', 'hackathons/flagsmith_release_agent'))
 from flagsmith_client import FlagsmithClient, FlagsmithConfig
 from telemetry_simulator import TelemetrySimulator, SimulationConfig
 from approval_gate import ApprovalGate

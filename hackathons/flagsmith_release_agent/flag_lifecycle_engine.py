@@ -8,9 +8,12 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
-from .flagsmith_client import FlagsmithClient, FeatureFlag
-from .telemetry_simulator import TelemetrySimulator, SimulationConfig
-from .approval_gate import ApprovalGate, ExperimentSummary, ApprovalDecision
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+from flagsmith_client import FlagsmithClient, FeatureFlag
+from telemetry_simulator import TelemetrySimulator, SimulationConfig
+from approval_gate import ApprovalGate, ExperimentSummary, ApprovalDecision
 
 
 @dataclass

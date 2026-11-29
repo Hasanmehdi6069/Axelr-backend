@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AXELR AI — Flagsmith Release Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #080a0e;
+        --surface: #0f131a;
+        --surface-2: #161c26;
+        --line: #232b3a;
+        --text: #e9edf4;
+        --dim: #8b95a8;
+        --green: #10b981;
+        --flagsmith: #ff6b35;
+        --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+        --sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html {
+        color-scheme: dark;
+      }
+      body {
+        font-family: var(--sans);
+        background: #080a0e;
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.5;
+        min-height: 100vh;
+      }
+      body.recording {
+        cursor: none !important;
+      }
+      body.recording * {
+        cursor: none !important;
+      }
+      ::-webkit-scrollbar {
+        width: 9px;
+        height: 9px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #232b3a;
+        border-radius: 9px;
+        border: 2px solid var(--bg);
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 24px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(8, 10, 14, 0.9);
+        backdrop-filter: blur(14px);
+        position: sticky;
+        top: 0;
+        z-index: 50;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        font-weight: 800;
+        font-size: 15px;
+      }
+      .brand-chip {
+        font-size: 10px;
+        font-weight: 800;
+        padding: 3px 9px;
+        border-radius: 6px;
+        background: rgba(255, 107, 53, 0.2);
+        border: 1px solid rgba(255, 107, 53, 0.5);
+        color: var(--flagsmith);
+      }
+      .spacer {
+        flex: 1;
+      }
+      .hdr-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        border: 1px solid var(--line);
+        color: var(--dim);
+        background: var(--surface);
+      }
+      .pill.live {
+        color: var(--green);
+        border-color: rgba(16, 185, 129, 0.3);
+        background: rgba(16, 185, 129, 0.1);
+      }
+      .pill.live .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--green);
+        animation: pulse 1.8s infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.3;
+        }
+      }
+      .rec-btn {
+        cursor: pointer;
+        font-size: 11.5px;
+        font-weight: 800;
+        padding: 7px 15px;
+        border-radius: 999px;
+        border: 1px solid rgba(239, 68, 68, 0.5);
+        background: rgba(239, 68, 68, 0.15);
+        color: #ff6b6b;
+      }
+      .rec-btn.live {
+        color: #ef4444;
+        border-color: rgba(239, 68, 68, 0.7);
+        background: rgba(239, 68, 68, 0.25);
+      }
+      .rec-btn.done {
+        color: var(--green);
+        border-color: rgba(16, 185, 129, 0.5);
+        background: rgba(16, 185, 129, 0.15);
+      }
+      .clock {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--dim);
+      }
+
+      main {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 20px 24px 56px;
+      }
+      .hero {
+        background: rgba(255, 107, 53, 0.08);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 24px;
+        margin-bottom: 16px;
+      }
+      .hero h1 {
+        font-size: 20px;
+        margin-bottom: 6px;
+      }
+      .hero h1 em {
+        font-style: normal;
+        color: var(--flagsmith);
+      }
+      .hero p {
+        color: var(--dim);
+        font-size: 13px;
+      }
+
+      .status-bar {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px 18px;
+      }
+      .status-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .status-item .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--dim);
+      }
+      .status-item.ok .dot {
+        background: var(--green);
+        box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+        gap: 14px;
+        margin-bottom: 16px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 18px;
+      }
+      .card.pass {
+        border-color: rgba(16, 185, 129, 0.3);
+        background: rgba(16, 185, 129, 0.04);
+      }
+      .card h3 {
+        font-size: 14px;
+        font-weight: 700;
+        margin-bottom: 4px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .card h3 .status {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--dim);
+        transition: all 0.3s;
+      }
+      .card.pass h3 .status {
+        background: var(--green);
+        box-shadow: 0 0 6px rgba(52, 211, 153, 0.5);
+      }
+      .card p {
+        font-size: 12px;
+        color: var(--dim);
+        line-height: 1.5;
+      }
+      .card .desc {
+        font-size: 11.5px;
+        color: #5f6b7f;
+        margin-top: 6px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(35, 43, 58, 0.5);
+      }
+
+      .logs {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 18px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        line-height: 1.7;
+        max-height: 400px;
+        overflow-y: auto;
+      }
+      .log-line {
+        display: flex;
+        gap: 10px;
+        padding: 2px 0;
+        border-bottom: 1px solid rgba(35, 43, 58, 0.5);
+      }
+      .log-line:last-child {
+        border-bottom: none;
+      }
+      .log-time {
+        color: #5f6b7f;
+        flex: 0 0 85px;
+      }
+      .log-level {
+        flex: 0 0 50px;
+        font-weight: 700;
+      }
+      .log-level.info {
+        color: #5b8dff;
+      }
+      .log-level.success {
+        color: var(--green);
+      }
+      .log-text {
+        color: var(--text);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span>AXELR AI</span>
+        <span class="brand-chip">FLAGSMITH RELEASE AGENT</span>
+      </div>
+      <div class="spacer"></div>
+      <div class="hdr-right">
+        <div class="pill live"><span class="dot"></span>LIVE API</div>
+        <button class="rec-btn" id="recBtn">RECORD</button>
+        <div class="clock" id="clock">00:00:00</div>
+      </div>
+    </header>
+
+    <main>
+      <div class="hero">
+        <h1>Flagsmith <em>Release Agent</em> — AI Agent for Autonomous Flag Management</h1>
+        <p>
+          Built by 16-year-old developer. Connects to Flagsmith API, manages flag lifecycle, enforces approval gates,
+          auto-rollback on errors.
+        </p>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-item" id="status1"><span class="dot"></span>Tests: running...</div>
+        <div class="status-item" id="status2"><span class="dot"></span>API: checking...</div>
+        <div class="status-item" id="status3"><span class="dot"></span>Approval Gate: active</div>
+      </div>
+
+      <div class="grid" id="modulesGrid">
+        <div class="card" data-module="1">
+          <h3><span class="status"></span>Flagsmith Client</h3>
+          <p>Async API client with retry logic</p>
+          <div class="desc">Connects to live Flagsmith, lists flags, creates experiments</div>
+        </div>
+        <div class="card" data-module="2">
+          <h3><span class="status"></span>Telemetry Simulator</h3>
+          <p>Realistic telemetry generation</p>
+          <div class="desc">Traffic, conversion, error, latency metrics</div>
+        </div>
+        <div class="card" data-module="3">
+          <h3><span class="status"></span>Approval Gate</h3>
+          <p>Human-in-the-loop validation</p>
+          <div class="desc">Requires explicit approval, cannot be bypassed</div>
+        </div>
+        <div class="card" data-module="4">
+          <h3><span class="status"></span>Flag Lifecycle Engine</h3>
+          <p>Autonomous lifecycle management</p>
+          <div class="desc">Gradual rollout, error monitoring, auto-rollback</div>
+        </div>
+      </div>
+
+      <div class="logs" id="logsContainer">
+        <div class="log-line">
+          <span class="log-time">--:--:--</span>
+          <span class="log-level info">INFO</span>
+          <span class="log-text">Connecting to demo server...</span>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const ws = new WebSocket('ws://localhost:8766');
+      const logsContainer = document.getElementById('logsContainer');
+      const modulesGrid = document.getElementById('modulesGrid');
+
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        if (data.type === 'log') {
+          const line = document.createElement('div');
+          line.className = 'log-line';
+          line.innerHTML = `
+      <span class="log-time">${data.time || new Date().toISOString().split('T')[1].split('.')[0]}</span>
+      <span class="log-level ${data.level}">${data.level.toUpperCase()}</span>
+      <span class="log-text">${data.message}</span>
+    `;
+          logsContainer.appendChild(line);
+          logsContainer.scrollTop = logsContainer.scrollHeight;
+
+          if (data.module) {
+            const card = modulesGrid.querySelector(`[data-module="${data.module}"]`);
+            if (card && data.level === 'success') {
+              card.classList.add('pass');
+            }
+          }
+          if (data.testResult) {
+            document.getElementById('status1').classList.add('ok');
+            document.getElementById('status1').innerHTML = `<span class="dot"></span>${data.testResult}`;
+          }
+          if (data.apiResult) {
+            document.getElementById('status2').classList.add('ok');
+            document.getElementById('status2').innerHTML = `<span class="dot"></span>${data.apiResult}`;
+          }
+        }
+      };
+
+      let recState = 0;
+      const recBtn = document.getElementById('recBtn');
+      recBtn.onclick = () => {
+        recState = (recState + 1) % 3;
+        recBtn.classList.remove('live', 'done');
+        if (recState === 1) {
+          recBtn.classList.add('live');
+          recBtn.textContent = 'RECORDING';
+          document.body.classList.add('recording');
+        } else if (recState === 2) {
+          recBtn.classList.add('done');
+          recBtn.textContent = 'SAVED';
+          document.body.classList.remove('recording');
+        } else {
+          recBtn.textContent = 'RECORD';
+        }
+      };
+
+      setInterval(() => {
+        const now = new Date();
+        document.getElementById('clock').textContent = now.toTimeString().split(' ')[0];
+      }, 1000);
+    </script>
+  </body>
+</html>

@@ -1,23 +1,17 @@
-"""
-Flagsmith Release Agent - Toggle Wars Hackathon Module
-Track 02: AI Agents and Feature Flags
-"""
-
-from .flagsmith_client import FlagsmithClient, FeatureFlag
-from .telemetry_simulator import TelemetrySimulator, SimulationConfig
-from .approval_gate import ApprovalGate, ExperimentSummary, ApprovalDecision
-from .flag_lifecycle_engine import FlagLifecycleEngine
-
-__version__ = "1.0.0"
+import sys
+import os
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 def health():
-    return {
-        "ok": True,
-        "healthy": True,
-        "version": __version__,
-        "details": {
-            "module": "flagsmith_release_agent",
-            "track": "AI Agents · Feature Flags",
-            "components": ["flagsmith_client", "telemetry_simulator", "approval_gate", "flag_lifecycle_engine"]
-        }
-    }
+    import asyncio
+    import flagsmith_client
+    async def check():
+        async with flagsmith_client.FlagsmithClient() as client:
+            flags = await client.list_flags()
+            return {
+                "ok": True,
+                "flags_count": len(flags),
+                "api_connected": True,
+                "details": [f"Found flag: {f.name} (enabled={f.enabled})" for f in flags]
+            }
+    return asyncio.run(check())
