@@ -1,0 +1,60 @@
+{
+  "ownership": [
+    {
+      "capability": "locked_aether_models",
+      "single_owner": "aether_registry.json",
+      "description": "All 22 locked Aether STT models, tiers, lanes, roles and production gates",
+      "dependent_files": [
+        "api/aether_manifest.py",
+        "core/axelr_aether_engine/axelr_aether_pipeline.py",
+        "core/axelr_aether_engine/axelr_packmanager.py",
+        "core/axelr_aether_engine/axelr_main.py",
+        "core/axelr_aether_engine/axelr_ipc.py"
+      ],
+      "last_updated": "2026-12-28"
+    },
+    {
+      "capability": "vad_context_hardware_selection",
+      "single_owner": "axelr_aether_pipeline.py",
+      "description": "Silero/energy VAD, context injection, hardware detection and locked-model selection; hardware_accel and silero_vad are merged here and deleted separately",
+      "dependent_files": [
+        "core/axelr_aether_engine/axelr_main.py",
+        "core/axelr_aether_engine/axelr_ipc.py"
+      ],
+      "last_updated": "2026-12-28"
+    },
+    {
+      "capability": "ipc_client_server_protocol",
+      "single_owner": "axelr_ipc.py",
+      "description": "AsyncIPC client, IPCServer, serve entry and StressTester in one master; ipc_server deleted separately",
+      "dependent_files": [
+        "core/axelr_aether_engine/axelr_main.py",
+        "core/axelr_aether_engine/protocol.json"
+      ],
+      "last_updated": "2026-12-28"
+    },
+    {
+      "capability": "homophone_correction",
+      "single_owner": "runtime-tables.json",
+      "description": "Homophone words/context, number words, ordinals, months, days and locked tier names",
+      "dependent_files": [
+        "core/axelr_aether_engine/axelr_engine.py",
+        "core/axelr_aether_engine/axelr_aether_pipeline.py"
+      ],
+      "last_updated": "2026-12-28"
+    },
+    {
+      "capability": "phonetic_primitives",
+      "single_owner": "axelr_phonetics.py",
+      "description": "Soundex, Metaphone-lite, normalizer and ensemble; engine re-exports, never duplicates",
+      "dependent_files": [
+        "core/axelr_aether_engine/axelr_engine.py",
+        "core/axelr_aether_engine/axelr_streaming.py"
+      ],
+      "last_updated": "2026-12-28"
+    }
+  ],
+  "axelr_single_owner_master_rule_compliant": true,
+  "last_compliance_check": "2026-12-28",
+  "compliance_note": "Audited against the finalized 18-file Aether set. Deleted separately: axelr_hardware_accel.py and axelr_ipc_server.py (merged into pipeline and ipc respectively)."
+}
