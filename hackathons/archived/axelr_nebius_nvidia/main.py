@@ -1,4 +1,5 @@
 """Standalone entrypoint — `python -m axelr_nebius_nvidia.main`."""
+
 from __future__ import annotations
 
 import logging
@@ -6,7 +7,6 @@ import os
 
 from aiohttp import web
 
-from .core import init as init_bridge
 from .routes import on_shutdown, on_startup, register_routes
 
 logger = logging.getLogger("axelr.nebius_nvidia.main")
@@ -22,6 +22,7 @@ def create_app() -> web.Application:
 
 if __name__ == "__main__":
     from dotenv import load_dotenv
+
     load_dotenv()
     logging.basicConfig(
         level=logging.INFO,

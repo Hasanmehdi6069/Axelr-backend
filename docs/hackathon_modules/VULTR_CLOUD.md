@@ -1,8 +1,8 @@
 # Vultr Cloud Module - Production Documentation
 
-**Module ID**: vultr_cloud  
-**Status**: Production Ready  
-**Last Updated**: Master production finalization
+**Module ID**: vultr_cloud
+**Status**: Production Ready
+**Last Updated**: 2026-12-08
 
 ---
 

@@ -11,82 +11,80 @@ The four user-facing AI endpoints:
 Plus file validation, schema discovery, and session persistence helpers.
 """
 
+import asyncio
 import base64
 import contextlib
 import csv
 import io
 import json
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 import structlog
+from core.gateway import GatewayRouter
+from core.persistence import PERSIST
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from core.persistence import PERSIST
-
+from core.orchestration import get_memory_pipeline
 from .ai_router import (
     generate_with_cascade,
     stream_ai_response,
 )
 from .auth import get_current_user, validate_mcp_scope
 from .config import WORKSPACE_LLM_CONFIG
-from .prompts import sanitize_input
 from .limits import (
     check_rate_limit,
     estimate_tokens,
 )
-from .state import get_object_id, limiter, state
+from .prompts import sanitize_input
+from .state import get_object_id, state
 from .workspace_engine import detect_workspace_core
-from core.gateway import GatewayRouter
-import asyncio
+
 
 def detect_workspace(prompt, files=None, session_id="", use_anchors=False) -> str:
     """Local shim — delegates to the working engine."""
     return detect_workspace_core(prompt, files or [], session_id, use_anchors)
+
 
 logger = structlog.get_logger("axelr.chat")
 
 router = APIRouter(tags=["AI"])
 mcp_router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
+
 @mcp_router.post("/gateway/stream", tags=["mcp"])
-@limiter.limit("60/minute")
 async def mcp_gateway_stream(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    _: None = Depends(validate_mcp_scope)
+    request: Request, user: dict = Depends(get_current_user), _: None = Depends(validate_mcp_scope)
 ):
     """MCP gateway endpoint with authentication, session binding, and zero-copy forwarding"""
     session_id = request.headers.get("Mcp-Session-Id", None)
     workspace = request.headers.get("X-Workspace-Id", None)
-    
+
     if not session_id or not workspace:
         raise HTTPException(status_code=400, detail="Missing Mcp-Session-Id or X-Workspace-Id headers")
-    
+
     # Route to appropriate MCP backend
     backend_reader, backend_writer = await state.gateway.mcp_route_stream(session_id, workspace)
-    
+
     # Extract backend ID from Redis to pass to zero-copy forwarder
     backend_id_bytes = await state.redis_client.get(f"mcp:session:{session_id}")
     backend_id = backend_id_bytes.decode() if backend_id_bytes else "unknown"
-    
+
     # Get client stream from request
     client_reader = asyncio.StreamReader()
     client_reader.set_transport(request._transport)
-    
+
     # Spawn zero-copy forwarding task
     asyncio.create_task(
         GatewayRouter.mcp_zero_copy_forward(
-            src_reader=client_reader,
-            dst_writer=backend_writer,
-            session_id=session_id,
-            backend_id=backend_id
+            src_reader=client_reader, dst_writer=backend_writer, session_id=session_id, backend_id=backend_id
         )
     )
-    
+
     # Stream backend responses back to client
     async def response_stream():
         while not backend_reader.at_eof():
@@ -94,20 +92,18 @@ async def mcp_gateway_stream(
             if not data:
                 break
             yield data
-    
+
     return StreamingResponse(response_stream(), media_type="application/json-seq")
 
+
 @mcp_router.get("/tools/list/{workspace}", tags=["mcp"])
-@limiter.limit("120/minute")
 async def mcp_list_tools(
-    request: Request,
-    workspace: str,
-    user: dict = Depends(get_current_user),
-    _: None = Depends(validate_mcp_scope)
+    request: Request, workspace: str, user: dict = Depends(get_current_user), _: None = Depends(validate_mcp_scope)
 ):
     """Unified endpoint to list all MCP tools available for a workspace across all backends"""
     aggregated_tools = state.gateway.mcp_aggregate_tools(workspace)
     return {"tools": aggregated_tools, "count": len(aggregated_tools)}
+
 
 # Include MCP router in main router
 router.include_router(mcp_router)
@@ -115,36 +111,58 @@ router.include_router(mcp_router)
 # ═══════════════════════════════════════════════════════════════════════════
 # Workspace Detection API Endpoint (v15.2.0 "MAXIMA" Elite Engine)
 # ═══════════════════════════════════════════════════════════════════════════
+
+
 class WorkspaceDetectRequest(BaseModel):
     prompt: str
-    files: list = []
+    files: list | None = None
     session_id: str = ""
 
+
+async def get_optional_user(request: Request) -> dict | None:
+    from .state import state
+
+    if not state.db_available:
+        return {"id": "degraded", "tier": "free"}
+    try:
+        from .auth import get_current_user
+
+        return await get_current_user(request)
+    except Exception:
+        return {"id": "degraded", "tier": "free"}
+
+
 @router.post("/api/workspace/detect", tags=["AI"])
-@limiter.limit("120/minute")
 async def workspace_detect_endpoint(
-    body: WorkspaceDetectRequest, request: Request,
-    user: dict = Depends(get_current_user),
+    body: WorkspaceDetectRequest,
+    request: Request,
+    user: dict | None = Depends(get_optional_user),
 ):
     """
     Elite backend workspace detection API using v15.2.0 "MAXIMA" engine.
     Returns workspace classification with confidence scores and diagnostics.
     """
-    from .workspace_detector import detect_workspace_full
-    result = detect_workspace_full(
+    from .workspace_engine import compute_full_detection
+
+    result = compute_full_detection(
         prompt=body.prompt,
-        files=body.files,
+        files=body.files or [],
         session_id=body.session_id,
-        use_anchors=True
+        use_anchors=True,
     )
     return result
+
+
 # ── Internal twin endpoints (health, metrics, diagnose) ────────────────────
 try:
     from core.twin_engine import twin_health_router as _twin_health_router
+
     if _twin_health_router is not None:
         router.include_router(_twin_health_router)
 except Exception:  # pragma: no cover — twin is optional
     pass
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Ghost Telemetry & Pre-Warm endpoints (Axelr Hot Swap Engine contract)
 # ═══════════════════════════════════════════════════════════════════════════
@@ -159,18 +177,20 @@ class TelemetryPayload(BaseModel):
     thermal_state: str | None = None
     # Optional scope hints — the client may also send these as headers.
     task_type: str = ""
-    workspace: str = "core"
+    workspace: str = "chat"
     prompt_hint: str = ""
 
+
 class PrewarmPayload(BaseModel):
-    workspace: str = "core"
+    workspace: str = "chat"
     task_type: str = "structuring"
     prompt_hint: str = ""
 
+
 @router.post("/api/twin/telemetry", tags=["AI"])
-@limiter.limit("120/minute")
 async def twin_telemetry(
-    body: TelemetryPayload, request: Request,
+    body: TelemetryPayload,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """
@@ -182,36 +202,41 @@ async def twin_telemetry(
         prewarm_hints · advisory · override_required · override_seconds
         accept_id · device_class · tier_honored · micro_volatile
     """
-    from core.ghost_telemetry import accept_telemetry
+    from .core.ghost_telemetry import accept_telemetry
+
     session_id = request.headers.get("x-session-id") or str(user.get("_id", ""))
     tier = (user.get("tier") if isinstance(user, dict) else None) or "free"
     # Optional scope hints from the client — task/workspace/prompt help
     # the specialist picker choose the right model for the current work.
     task_type = request.headers.get("x-task-type", "") or body.task_type or ""
-    workspace = request.headers.get("x-workspace", "") or "core"
+    workspace = request.headers.get("x-workspace", "") or "chat"
     prompt_hint = request.headers.get("x-prompt-hint", "")
     decision = accept_telemetry(
         body.model_dump(),
-        session_id=session_id, tier=tier,
-        task_type=task_type, workspace=workspace,
+        session_id=session_id,
+        tier=tier,
+        task_type=task_type,
+        workspace=workspace,
         prompt=prompt_hint,
     )
     return {"success": True, **decision.to_dict()}
 
 
 @router.post("/api/twin/prewarm", tags=["AI"])
-@limiter.limit("60/minute")
 async def twin_prewarm(
-    body: PrewarmPayload, request: Request,
+    body: PrewarmPayload,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Client signals an imminent task. Server fires a task-specific warm-up."""
     from core.prewarm import signal as prewarm_signal
-    workspace = body.workspace if body.workspace in (
-        "data", "design", "core") else "core"
+
+    workspace = body.workspace if body.workspace in ("data", "design", "chat") else "chat"
     task_type = body.task_type or "structuring"
     fired = prewarm_signal(workspace, task_type, body.prompt_hint)
     return {"success": True, "scheduled": fired}
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Chat endpoint
 # ═══════════════════════════════════════════════════════════════════════════
@@ -223,16 +248,18 @@ class ChatRequestBody(BaseModel):
     provider: str = "gemini"
     max_tokens: int | None = None
     temperature: float | None = None
+
+
 @router.get("/api/chat/history/{session_id}", tags=["AI"])
-@limiter.limit("60/minute")
 async def get_chat_history(
-    session_id: str, request: Request,
+    session_id: str,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Fetch all chat messages for a given session"""
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
-    
+
     user_id = str(user["_id"])
     try:
         # Get all messages for this session from the database
@@ -241,20 +268,24 @@ async def get_chat_history(
         frontend_messages = []
         for msg in messages:
             if msg.role == "user":
-                frontend_messages.append({
-                    "role": "user",
-                    "text": msg.content,
-                    "createdAt": datetime.fromtimestamp(msg.created_at, timezone.utc).isoformat()
-                })
+                frontend_messages.append(
+                    {
+                        "role": "user",
+                        "text": msg.content,
+                        "createdAt": datetime.fromtimestamp(msg.created_at, timezone.utc).isoformat(),
+                    }
+                )
             elif msg.role == "assistant":
-                frontend_messages.append({
-                    "role": "model",
-                    "text": msg.content,
-                    "createdAt": datetime.fromtimestamp(msg.created_at, timezone.utc).isoformat(),
-                    "variants": [msg.content],
-                    "activeVariant": 0,
-                    "canRegenerate": True
-                })
+                frontend_messages.append(
+                    {
+                        "role": "model",
+                        "text": msg.content,
+                        "createdAt": datetime.fromtimestamp(msg.created_at, timezone.utc).isoformat(),
+                        "variants": [msg.content],
+                        "activeVariant": 0,
+                        "canRegenerate": True,
+                    }
+                )
         return {"success": True, "sessionId": session_id, "messages": frontend_messages}
     except Exception as e:
         logger.error("failed_to_fetch_chat_history session_id=%s error=%s", session_id, e)
@@ -262,20 +293,20 @@ async def get_chat_history(
 
 
 @router.delete("/api/chat/session/{session_id}", tags=["AI"])
-@limiter.limit("30/minute")
 async def delete_chat_session(
-    session_id: str, request: Request,
+    session_id: str,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     """Delete a chat session (only works for guest sessions to comply with your requirement)"""
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
-    
+
     user_id = str(user["_id"])
     # Only allow deletion if it's a guest session (user_id starts with guest_)
     if not user_id.startswith("guest_"):
         raise HTTPException(status_code=403, detail="Only guest sessions can be manually deleted")
-    
+
     try:
         # Set expire_at to now for all messages in this session so MongoDB TTL purges them
         await PERSIST.chats.delete_guest_session(session_id, user_id)
@@ -287,96 +318,161 @@ async def delete_chat_session(
 
 
 @router.post("/api/chat", tags=["AI"])
-@limiter.limit("30/minute")
 async def api_chat_main(
-    body: ChatRequestBody, request: Request,
+    body: ChatRequestBody,
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     # Pass the authenticated user and their REAL tier through the cascade.
     # The previous revision hardcoded tier="free" / user=None, which meant
     # every paid user was routed through the free-tier provider pool and
     # every per-user quota counter was silently ignored.
+    if body.provider != "local":
+        allowed, reset_sec = await check_rate_limit(str(user["_id"]), user.get("tier", "free"), "chat")
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": "QUOTA_EXCEEDED",
+                    "message": "Your current access level has reached its execution threshold. Please wait a moment before retrying.",
+                    "reset": reset_sec,
+                },
+            )
     real_tier = (user.get("tier") if isinstance(user, dict) else None) or "free"
     return await generate_with_cascade(
-        workspace=body.workspace or "core",
+        workspace=body.workspace or "chat",
         user_id=str(user["_id"]) if user else None,
         session_id=body.sessionId,
         task_type="structuring",
         prompt=body.command,
-        history=None, files=None,
+        history=None,
+        files=None,
         max_tokens=body.max_tokens or 2048,
         temp=body.temperature if body.temperature is not None else 0.4,
         tier=real_tier,
         user=user,
         context=body.context or "",
         request=request,
+        provider=body.provider,
     )
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # File helpers
 # ═══════════════════════════════════════════════════════════════════════════
 def is_allowed_file(workspace: str, filename: str, content_type: str) -> bool:
-    # Core workspace accepts all valid file types including code files
-    if workspace == "core" or workspace is None:
-        allowed_types = ("image/", "text/", "application/javascript", "application/json",
-                         "application/xhtml+xml", "application/xml", "text/x-", "text/x-python", "application/x-python-code",
-                         "application/pdf", "text/csv", "text/plain",
-                         "application/vnd.ms-excel",
-                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                         "application/msword",
-                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        exts = (".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg",
-                ".gif", ".bmp", ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte",
-                ".py", ".ipynb", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs",
-                ".rb", ".php", ".swift", ".kt", ".scala", ".hs", ".lua", ".pl", ".r",
-                ".sh", ".bash", ".zsh", ".json", ".yaml", ".yml", ".toml", ".ini",
-                ".md", ".markdown", ".xml", ".svg", ".wasm", ".webp")
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+    filename_lower = filename.lower()
+
+    # Block dangerous file extensions that can execute code
+    dangerous_extensions = {
+        ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".jse",
+        ".wsf", ".wsh", ".msi", ".msp", ".mst", ".scr", ".hta", ".cpl",
+        ".jar", ".class", ".pyc", ".pyd", ".dll", ".so", ".dylib",
+        ".sh", ".bash", ".zsh", ".fish", ".ksh", ".csh", ".tcsh"
+    }
+    if any(filename_lower.endswith(ext) for ext in dangerous_extensions):
+        return False
+
+    # Block double extension attacks (e.g., "file.pdf.exe")
+    if "." in filename_lower:
+        parts = filename_lower.split(".")
+        if len(parts) >= 3:
+            # Check if the last part is a dangerous extension
+            if parts[-1] in {ext[1:] for ext in dangerous_extensions}:
+                return False
+
+    # Chat workspace accepts all valid file types including code files
+    if workspace == "chat" or workspace is None:
+        allowed_types = (
+            "image/",
+            "text/",
+            "application/json",
+            "application/xhtml+xml",
+            "application/xml",
+            "application/pdf",
+            "text/csv",
+            "text/plain",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        exts = (
+            ".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+            ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx",
+            ".tsx", ".vue", ".svelte", ".py", ".ipynb", ".java", ".c", ".cpp", ".h",
+            ".hpp", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".scala", ".hs",
+            ".lua", ".pl", ".r", ".json", ".yaml", ".yml", ".toml", ".ini", ".md",
+            ".markdown", ".xml", ".svg", ".wasm", ".webp"
+        )
+        # Require both MIME type and extension to be allowed for maximum security
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
     if workspace == "data":
-        allowed_types = ("image/", "application/pdf", "text/csv", "text/plain",
-                         "application/vnd.ms-excel",
-                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                         "application/msword",
-                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        exts = (".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg",
-                ".gif", ".bmp", ".txt", ".doc", ".docx")
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+        allowed_types = (
+            "image/", "application/pdf", "text/csv", "text/plain",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        exts = (".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".txt", ".doc", ".docx")
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
     if workspace == "design":
-        allowed_types = ("image/", "text/", "application/javascript", "application/json",
-                         "application/xhtml+xml", "application/xml", "text/x-", "text/x-python", "application/x-python-code")
-        exts = (".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte",
-                ".py", ".ipynb", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs",
-                ".rb", ".php", ".swift", ".kt", ".scala", ".hs", ".lua", ".pl", ".r",
-                ".sh", ".bash", ".zsh", ".json", ".yaml", ".yml", ".toml", ".ini",
-                ".md", ".markdown", ".txt", ".xml", ".svg", ".wasm",
-                ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
-        return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
-    # Fallback for any other workspace - still accept all common file types
-    allowed_types = ("image/", "text/", "application/javascript", "application/json",
-                     "application/xhtml+xml", "application/xml", "text/x-", "text/x-python", "application/x-python-code",
-                     "application/pdf", "text/csv", "text/plain")
-    exts = (".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg",
-            ".gif", ".bmp", ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte",
-            ".py", ".ipynb", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs",
-            ".rb", ".php", ".swift", ".kt", ".scala", ".hs", ".lua", ".pl", ".r",
-            ".sh", ".bash", ".zsh", ".json", ".yaml", ".yml", ".toml", ".ini",
-            ".md", ".markdown", ".xml", ".svg", ".wasm", ".webp")
-    return content_type.startswith(allowed_types) or filename.lower().endswith(exts)
+        allowed_types = (
+            "image/", "text/", "application/json", "application/xhtml+xml",
+            "application/xml", "application/pdf", "text/plain",
+        )
+        exts = (
+            ".html", ".htm", ".css", ".js", ".ts", ".jsx", ".tsx", ".vue", ".svelte",
+            ".py", ".ipynb", ".java", ".c", ".cpp", ".h", ".hpp", ".go", ".rs", ".rb",
+            ".php", ".swift", ".kt", ".scala", ".hs", ".lua", ".pl", ".r", ".json",
+            ".yaml", ".yml", ".toml", ".ini", ".md", ".markdown", ".txt", ".xml",
+            ".svg", ".wasm", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"
+        )
+        has_allowed_type = content_type.startswith(allowed_types)
+        has_allowed_ext = filename_lower.endswith(exts)
+        return has_allowed_type and has_allowed_ext
+
+    # Fallback for any other workspace - still require strict validation
+    allowed_types = (
+        "image/", "text/", "application/json", "application/xhtml+xml",
+        "application/xml", "application/pdf", "text/csv", "text/plain",
+    )
+    exts = (
+        ".csv", ".xls", ".xlsx", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+        ".txt", ".doc", ".docx", ".html", ".htm", ".css", ".js", ".ts", ".jsx",
+        ".tsx", ".vue", ".svelte", ".py", ".ipynb", ".java", ".c", ".cpp", ".h",
+        ".hpp", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".scala", ".hs",
+        ".lua", ".pl", ".r", ".json", ".yaml", ".yml", ".toml", ".ini", ".md",
+        ".markdown", ".xml", ".svg", ".wasm", ".webp"
+    )
+    has_allowed_type = content_type.startswith(allowed_types)
+    has_allowed_ext = filename_lower.endswith(exts)
+    return has_allowed_type and has_allowed_ext
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Shared upload-limit enforcement (used by /api/extract and
 # /api/extract_stream so the two paths cannot drift).
 # ═══════════════════════════════════════════════════════════════════════════
-_MAX_FILES        = 5
-_MAX_FILE_BYTES   = 10 * 1024 * 1024
-_MAX_TOTAL_BYTES  = 50 * 1024 * 1024
+_MAX_FILES = 50
+_MAX_FILE_BYTES = 102400 * 1024 * 1024
+_MAX_TOTAL_BYTES = 102400 * 1024 * 1024
+
+
 def _validate_uploads(workspace: str, files: list[UploadFile]) -> list[UploadFile]:
     """
     Enforces: file count, per-file MIME/extension, per-file size, total size.
     Raises HTTPException(400) with a stable shape. Returns the validated list.
     """
     if len(files) > _MAX_FILES:
-        raise HTTPException(status_code=400,
-                            detail=f"Too many files (max {_MAX_FILES})")
+        raise HTTPException(status_code=400, detail=f"Too many files (max {_MAX_FILES})")
 
     valid: list[UploadFile] = []
     rejected: list[str] = []
@@ -397,13 +493,13 @@ def _validate_uploads(workspace: str, files: list[UploadFile]) -> list[UploadFil
         if size > _MAX_FILE_BYTES:
             raise HTTPException(
                 status_code=400,
-                detail=f"File {f.filename} exceeds "
-                       f"{_MAX_FILE_BYTES // (1024 * 1024)}MB",
+                detail=f"File {f.filename} exceeds {_MAX_FILE_BYTES // (1024 * 1024)}MB",
             )
         total += size
     if total > _MAX_TOTAL_BYTES:
         raise HTTPException(status_code=400, detail="Total upload size too large")
     return valid
+
 
 async def discover_schema(files: list[dict]) -> str | None:
     try:
@@ -455,11 +551,56 @@ def generate_dependencies(code: str, language: str) -> str | None:
 
 
 _STOP_WORDS = {
-    "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it",
-    "for", "not", "on", "with", "he", "as", "you", "do", "at", "this",
-    "but", "his", "by", "from", "they", "we", "say", "her", "she", "or",
-    "an", "will", "my", "one", "all", "would", "there", "their", "what",
-    "so", "up", "out", "if", "about", "who", "get", "which", "go", "me",
+    "the",
+    "be",
+    "to",
+    "of",
+    "and",
+    "a",
+    "in",
+    "that",
+    "have",
+    "i",
+    "it",
+    "for",
+    "not",
+    "on",
+    "with",
+    "he",
+    "as",
+    "you",
+    "do",
+    "at",
+    "this",
+    "but",
+    "his",
+    "by",
+    "from",
+    "they",
+    "we",
+    "say",
+    "her",
+    "she",
+    "or",
+    "an",
+    "will",
+    "my",
+    "one",
+    "all",
+    "would",
+    "there",
+    "their",
+    "what",
+    "so",
+    "up",
+    "out",
+    "if",
+    "about",
+    "who",
+    "get",
+    "which",
+    "go",
+    "me",
 }
 
 
@@ -479,9 +620,61 @@ def generate_chat_name(command: str, files: list[UploadFile] | None) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 # Session persistence
 # ═══════════════════════════════════════════════════════════════════════════
+@router.post("/api/files/ingest", tags=["AI"])
+async def ingest_file_endpoint(
+    file: UploadFile,
+    workspace: str = Form("chat"),
+    user: dict = Depends(get_current_user),
+):
+    """Zero-token FTS5 file ingestion - returns only TOC, no raw content in prompt"""
+    memory_pipeline = get_memory_pipeline()
+    file_id = f"{workspace}_{file.filename}_{int(time.time() * 1000)}"
+    content = await file.read()
+    try:
+        text_content = content.decode("utf-8", errors="ignore")
+    except Exception:
+        text_content = str(content)
+    sections = memory_pipeline.ingest_file(
+        file_id=file_id,
+        filename=file.filename,
+        content=text_content,
+        mime_type=file.content_type or "text/plain"
+    )
+    toc = memory_pipeline.get_file_toc(file_id)
+    return {
+        "success": True,
+        "file_id": file_id,
+        "filename": file.filename,
+        "section_count": len(sections),
+        "toc": toc[:20],
+        "toc_token_estimate": sum(len(str(s)) for s in toc) // 4
+    }
+
+
+@router.post("/api/files/fetch_section", tags=["AI"])
+async def fetch_file_section_endpoint(
+    file_id: str,
+    section_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Surgical file section fetch - called only when needed by the tool loop"""
+    memory_pipeline = get_memory_pipeline()
+    section_text = memory_pipeline.fetch_section(file_id, section_id)
+    return {
+        "success": True,
+        "file_id": file_id,
+        "section_id": section_id,
+        "content": section_text
+    }
+
+
 async def _persist_chat_session(
-    user: dict, session_id: str | None, workspace: str,
-    command: str, full_response: str, file_contents: list[dict],
+    user: dict,
+    session_id: str | None,
+    workspace: str,
+    command: str,
+    full_response: str,
+    file_contents: list[dict],
     project_id: str | None = None,
 ) -> None:
     if not state.db_available:
@@ -489,14 +682,18 @@ async def _persist_chat_session(
     ObjectId = get_object_id()
     try:
         new_user_msg = {
-            "role": "user", "text": command,
+            "role": "user",
+            "text": command,
             "attachedFiles": [f["filename"] for f in file_contents],
             "createdAt": datetime.now(timezone.utc),
         }
         new_model_msg = {
-            "role": "model", "text": full_response.strip(),
-            "variants": [full_response.strip()], "activeVariant": 0,
-            "canRegenerate": True, "createdAt": datetime.now(timezone.utc),
+            "role": "model",
+            "text": full_response.strip(),
+            "variants": [full_response.strip()],
+            "activeVariant": 0,
+            "canRegenerate": True,
+            "createdAt": datetime.now(timezone.utc),
         }
         if session_id and ObjectId and ObjectId.is_valid(session_id):
             await state.sessions_col.update_one(
@@ -506,8 +703,11 @@ async def _persist_chat_session(
             return
         filename = generate_chat_name(command, file_contents)
         new_session = {
-            "userId": user["_id"], "filename": filename,
-            "workspace": workspace, "status": "active", "isPinned": False,
+            "userId": user["_id"],
+            "filename": filename,
+            "workspace": workspace,
+            "status": "active",
+            "isPinned": False,
             "messages": [new_user_msg, new_model_msg],
             "createdAt": datetime.now(timezone.utc),
         }
@@ -516,6 +716,7 @@ async def _persist_chat_session(
         await state.sessions_col.insert_one(new_session)
     except Exception as e:
         logger.error("chat_session_persist_failed error=%s", e)
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Streaming extraction
@@ -528,8 +729,9 @@ async def set_default_persona(payload: dict, user: dict = Depends(get_current_us
         {"$set": {"default_persona_id": pid}},
     )
     return {"success": True, "default_persona_id": pid}
+
+
 @router.post("/api/extract_stream", response_model=None)
-@limiter.limit("5/minute")
 async def extract_stream(
     request: Request,
     user: dict = Depends(get_current_user),
@@ -539,33 +741,42 @@ async def extract_stream(
     sessionId: str | None = Form(None),
     projectId: str | None = Form(None),
     context: str | None = Form(None),
+    provider: str = Form("gemini"),
     files: list[UploadFile] = File(default=[]),
 ):
-
-    allowed, reset_sec = await check_rate_limit(
-        str(user["_id"]), user.get("tier", "free"), "extract_stream")
+    if provider == "local":
+        allowed = True
+        reset_sec = 0
+    else:
+        allowed, reset_sec = await check_rate_limit(str(user["_id"]), user.get("tier", "free"), "extract_stream")
     if not allowed:
-        raise HTTPException(status_code=429, detail={
-            "code": "QUOTA_EXCEEDED",
-            "message": f"Rate limit exceeded. Try again in {reset_sec} seconds.",
-            "reset": reset_sec})
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "QUOTA_EXCEEDED",
+                "message": "Your current access level has reached its execution threshold. Please wait a moment before retrying.",
+                "reset": reset_sec,
+            },
+        )
     if not state.db_available:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     file_infos = [{"filename": f.filename, "mimetype": f.content_type or ""} for f in files]
     workspace = workspace or detect_workspace(command, file_infos)
-    if workspace not in ("data", "design", "core"):
-        workspace = "core"
+    if workspace not in ("data", "design", "chat"):
+        workspace = "chat"
     files = _validate_uploads(workspace, files)
     valid_files = files
     file_contents = []
     for f in valid_files:
         content_bytes = await f.read()
-        file_contents.append({
-            "filename": f.filename,
-            "mimetype": f.content_type or "application/octet-stream",
-            "content_base64": base64.b64encode(content_bytes).decode("utf-8"),
-        })
+        file_contents.append(
+            {
+                "filename": f.filename,
+                "mimetype": f.content_type or "application/octet-stream",
+                "content_base64": base64.b64encode(content_bytes).decode("utf-8"),
+            }
+        )
 
     if task_type is None:
         task_type = {"data": "extraction", "design": "frontend"}.get(workspace, "structuring")
@@ -577,8 +788,7 @@ async def extract_stream(
         sessionId = None
     history = []
     if sessionId and ObjectId:
-        session = await state.sessions_col.find_one(
-            {"_id": ObjectId(sessionId), "userId": user["_id"]})
+        session = await state.sessions_col.find_one({"_id": ObjectId(sessionId), "userId": user["_id"]})
         if session:
             history = session.get("messages", [])
 
@@ -592,7 +802,7 @@ async def extract_stream(
     if schema_info:
         combined_context += f"\nSchema info: {schema_info}\n"
 
-    llm_config = WORKSPACE_LLM_CONFIG.get(workspace, WORKSPACE_LLM_CONFIG["core"])
+    llm_config = WORKSPACE_LLM_CONFIG.get(workspace, WORKSPACE_LLM_CONFIG["chat"])
     max_tokens = llm_config["max_tokens"]
     temp = llm_config["temperature"]
     full_response = ""
@@ -605,10 +815,17 @@ async def extract_stream(
         nonlocal full_response
         sanitized = sanitize_input(command)
         async for event in stream_ai_response(
-            workspace=workspace, task_type=task_type, prompt=sanitized,
-            history=history, files=file_contents,
-            max_tokens=max_tokens, temp=temp,
-            tier=user.get("tier", "free"), user=user, context=combined_context,
+            workspace=workspace,
+            task_type=task_type,
+            prompt=sanitized,
+            history=history,
+            files=file_contents,
+            max_tokens=max_tokens,
+            temp=temp,
+            tier=user.get("tier", "free"),
+            user=user,
+            context=combined_context,
+            provider=provider,
         ):
             if "data: " in event and '"text":' in event:
                 with contextlib.suppress(Exception):
@@ -618,9 +835,123 @@ async def extract_stream(
             yield event
 
         await _persist_chat_session(
-            user=user, session_id=sessionId, workspace=workspace,
-            command=command, full_response=full_response,
-            file_contents=file_contents, project_id=projectId,
+            user=user,
+            session_id=sessionId,
+            workspace=workspace,
+            command=command,
+            full_response=full_response,
+            file_contents=file_contents,
+            project_id=projectId,
+        )
+        yield "event: close\ndata: {}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.post("/api/chat_stream", response_model=None)
+async def chat_stream(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    prompt: str = Form(...),
+    workspace: str | None = Form(None),
+    task_type: str | None = Form(None),
+    sessionId: str | None = Form(None),
+    projectId: str | None = Form(None),
+    context: str | None = Form(None),
+    provider: str = Form("gemini"),
+    files: list[UploadFile] = File(default=[]),
+):
+    if provider != "local":
+        allowed, reset_sec = await check_rate_limit(str(user["_id"]), user.get("tier", "free"), "chat_stream")
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": "QUOTA_EXCEEDED",
+                    "message": "Your current access level has reached its execution threshold. Please wait a moment before retrying.",
+                    "reset": reset_sec,
+                },
+            )
+    if not state.db_available:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    file_infos = [{"filename": f.filename, "mimetype": f.content_type or ""} for f in files]
+    workspace = workspace or detect_workspace(prompt, file_infos)
+    if workspace not in ("data", "design", "chat"):
+        workspace = "chat"
+    files = _validate_uploads(workspace, files)
+    valid_files = files
+    file_contents = []
+    for f in valid_files:
+        content_bytes = await f.read()
+        file_contents.append(
+            {
+                "filename": f.filename,
+                "mimetype": f.content_type or "application/octet-stream",
+                "content_base64": base64.b64encode(content_bytes).decode("utf-8"),
+            }
+        )
+
+    if task_type is None:
+        task_type = {"data": "extraction", "design": "frontend"}.get(workspace, "structuring")
+    if task_type not in ("extraction", "frontend", "structuring", "touch_fix"):
+        task_type = "extraction" if workspace == "data" else "frontend"
+
+    ObjectId = get_object_id()
+    if sessionId and (not ObjectId or not ObjectId.is_valid(sessionId)):
+        sessionId = None
+    history = []
+    if sessionId and ObjectId:
+        session = await state.sessions_col.find_one({"_id": ObjectId(sessionId), "userId": user["_id"]})
+        if session:
+            history = session.get("messages", [])
+
+    combined_context = context or ""
+    if state.context_registry and state.db_available:
+        with contextlib.suppress(Exception):
+            reg_context = await state.context_registry.get_context(user["_id"], workspace) or ""
+            combined_context += f"\n{reg_context}"
+
+    schema_info = await discover_schema(file_contents)
+    if schema_info:
+        combined_context += f"\nSchema info: {schema_info}\n"
+
+    llm_config = WORKSPACE_LLM_CONFIG.get(workspace, WORKSPACE_LLM_CONFIG["chat"])
+    max_tokens = llm_config["max_tokens"]
+    temp = llm_config["temperature"]
+    full_response = ""
+
+    async def event_generator():
+        nonlocal full_response
+        sanitized = sanitize_input(prompt)
+        async for event in stream_ai_response(
+            workspace=workspace,
+            task_type=task_type,
+            prompt=sanitized,
+            history=history,
+            files=file_contents,
+            max_tokens=max_tokens,
+            temp=temp,
+            tier=user.get("tier", "free"),
+            user=user,
+            context=combined_context,
+            provider=provider,
+        ):
+            if "data: " in event and '"text":' in event:
+                with contextlib.suppress(Exception):
+                    payload = json.loads(event.split("data: ", 1)[1].strip())
+                    if "text" in payload:
+                        full_response += payload["text"]
+            yield event
+
+        await _persist_chat_session(
+            user=user,
+            session_id=sessionId,
+            workspace=workspace,
+            command=prompt,
+            full_response=full_response,
+            file_contents=file_contents,
+            project_id=projectId,
         )
         yield "event: close\ndata: {}\n\n"
 
@@ -631,25 +962,23 @@ async def extract_stream(
 # Non-streaming extraction
 # ═══════════════════════════════════════════════════════════════════════════
 @mcp_router.post("/gateway/stream", tags=["mcp"])
-@limiter.limit("60/minute")
 async def mcp_gateway_stream(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    _: None = Depends(validate_mcp_scope)
+    request: Request, user: dict = Depends(get_current_user), _: None = Depends(validate_mcp_scope)
 ):
     """MCP SSE gateway endpoint with authentication validation"""
     gateway = GatewayRouter()
+
     async def event_generator():
         async for event in gateway.stream_events():
             yield event
+
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @router.post("/api/extract", response_model=None)
-@limiter.limit("100/minute")
 async def extract(
     request: Request,
-    user: dict = Depends(get_current_user),      # FIX B5 — auth restored
+    user: dict = Depends(get_current_user),  # FIX B5 — auth restored
     command: str = Form(...),
     workspace: str | None = Form(None),
     task_type: str | None = Form(None),
@@ -665,20 +994,23 @@ async def extract(
     if not command and files:
         command = f"Analyze the uploaded file: {files[0].filename}"
 
-    allowed, reset_sec = await check_rate_limit(
-        str(user["_id"]), user.get("tier", "free"), "extract")
+    allowed, reset_sec = await check_rate_limit(str(user["_id"]), user.get("tier", "free"), "extract")
     if not allowed:
-        raise HTTPException(status_code=429, detail={
-            "code": "QUOTA_EXCEEDED",
-            "message": f"Rate limit exceeded. Try again in {reset_sec} seconds.",
-            "reset": reset_sec})
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "QUOTA_EXCEEDED",
+                "message": "Your current access level has reached its execution threshold. Please wait a moment before retrying.",
+                "reset": reset_sec,
+            },
+        )
     if not state.db_available:
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     file_infos = [{"filename": f.filename, "mimetype": f.content_type or ""} for f in files]
     workspace = workspace or detect_workspace(command, file_infos)
-    if workspace not in ("data", "design", "core"):
-        workspace = "core"
+    if workspace not in ("data", "design", "chat"):
+        workspace = "chat"
     files = _validate_uploads(workspace, files)
     total_size = sum((f.size or 0) for f in files)
     tier = user.get("tier", "free")
@@ -689,17 +1021,25 @@ async def extract(
     elif tier == "pro":
         has_data = user.get("subTierOptions", {}).get("hasDataAccess", False)
         has_design = user.get("subTierOptions", {}).get("hasDesignAccess", False)
-        if has_data and has_design: data_limit, ui_limit = 20, 15
-        elif has_data: data_limit, ui_limit = 19, 0
-        elif has_design: data_limit, ui_limit = 0, 13
-        else: data_limit, ui_limit = 0, 0
+        if has_data and has_design:
+            data_limit, ui_limit = 20, 15
+        elif has_data:
+            data_limit, ui_limit = 19, 0
+        elif has_design:
+            data_limit, ui_limit = 0, 13
+        else:
+            data_limit, ui_limit = 0, 0
     elif tier == "business":
         has_data = user.get("subTierOptions", {}).get("hasDataAccess", False)
         has_design = user.get("subTierOptions", {}).get("hasDesignAccess", False)
-        if has_data and has_design: data_limit, ui_limit = 30, 25
-        elif has_data: data_limit, ui_limit = 28, 0
-        elif has_design: data_limit, ui_limit = 0, 20
-        else: data_limit, ui_limit = 0, 0
+        if has_data and has_design:
+            data_limit, ui_limit = 30, 25
+        elif has_data:
+            data_limit, ui_limit = 28, 0
+        elif has_design:
+            data_limit, ui_limit = 0, 20
+        else:
+            data_limit, ui_limit = 0, 0
     else:
         data_limit, ui_limit = 5, 0
 
@@ -711,17 +1051,26 @@ async def extract(
         await state.users_col.update_one({"_id": user["_id"]}, {"$set": {quota_field: limit}})
         current = limit
     if current >= limit:
-        raise HTTPException(status_code=403,
-                            detail={"code": "LIMIT_REACHED", "usage": current, "limit": limit})
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "LIMIT_REACHED",
+                "message": "Your current access level has reached its daily execution threshold. Upgrade for expanded capabilities.",
+                "usage": current,
+                "limit": limit,
+            },
+        )
 
     file_contents = []
     for f in files:
         content_bytes = await f.read()
-        file_contents.append({
-            "filename": f.filename,
-            "mimetype": f.content_type or "application/octet-stream",
-            "content_base64": base64.b64encode(content_bytes).decode("utf-8"),
-        })
+        file_contents.append(
+            {
+                "filename": f.filename,
+                "mimetype": f.content_type or "application/octet-stream",
+                "content_base64": base64.b64encode(content_bytes).decode("utf-8"),
+            }
+        )
 
     if task_type is None:
         task_type = {"data": "extraction", "design": "frontend"}.get(workspace, "structuring")
@@ -735,8 +1084,7 @@ async def extract(
     current_session = None
     history = []
     if sessionId and ObjectId:
-        current_session = await state.sessions_col.find_one(
-            {"_id": ObjectId(sessionId), "userId": user["_id"]})
+        current_session = await state.sessions_col.find_one({"_id": ObjectId(sessionId), "userId": user["_id"]})
         if current_session:
             history = current_session.get("messages", [])
             if isRetry == "true" and history and history[-1].get("role") == "model":
@@ -758,15 +1106,21 @@ async def extract(
     if schema_info:
         context_str += f"\nSchema info: {schema_info}\n"
 
-    llm_config = WORKSPACE_LLM_CONFIG.get(workspace, WORKSPACE_LLM_CONFIG["core"])
+    llm_config = WORKSPACE_LLM_CONFIG.get(workspace, WORKSPACE_LLM_CONFIG["chat"])
     max_tokens = llm_config["max_tokens"]
     temp = llm_config["temperature"]
 
     ai_result = await generate_with_cascade(
-        workspace=workspace, task_type=task_type, prompt=command,
-        history=history, files=file_contents,
-        max_tokens=max_tokens, temp=temp, tier=tier,
-        user=user, context=context_str,
+        workspace=workspace,
+        task_type=task_type,
+        prompt=command,
+        history=history,
+        files=file_contents,
+        max_tokens=max_tokens,
+        temp=temp,
+        tier=tier,
+        user=user,
+        context=context_str,
     )
     if not ai_result.get("success"):
         raise HTTPException(status_code=503, detail="AI service unavailable")
@@ -784,7 +1138,10 @@ async def extract(
                 heal = await state.self_healer.heal(
                     ai_text,
                     error=(scan.findings[0].message if scan.findings else "unknown"),
-                    language=language, tier=tier, user=user)
+                    language=language,
+                    tier=tier,
+                    user=user,
+                )
                 if heal.success:
                     ai_text = heal.final_code
 
@@ -817,10 +1174,14 @@ async def extract(
             "$set": {"lastUsageDate": datetime.now(timezone.utc)},
         }
         provider_map = {
-            "gemini": "dailyGeminiQuota", "groq": "dailyGroqQuota",
-            "cloudflare": "dailyCloudflareQuota", "openrouter": "dailyOpenRouterQuota",
-            "mistral": "dailyMistralQuota", "huggingface": "dailyHuggingFaceQuota",
-            "github_models": "dailyGithubQuota", "nrouter": "dailyNrouterQuota",
+            "gemini": "dailyGeminiQuota",
+            "groq": "dailyGroqQuota",
+            "cloudflare": "dailyCloudflareQuota",
+            "openrouter": "dailyOpenRouterQuota",
+            "mistral": "dailyMistralQuota",
+            "huggingface": "dailyHuggingFaceQuota",
+            "github_models": "dailyGithubQuota",
+            "nrouter": "dailyNrouterQuota",
             "text_cortex": "dailyTextCortexQuota",
         }
         if provider in provider_map:
@@ -840,36 +1201,53 @@ async def extract(
                 last_msg["text"] = ai_text
                 await state.sessions_col.update_one(
                     {"_id": ObjectId(sessionId)},
-                    {"$set": {"messages": current_session["messages"],
-                              "structuredData": structured}})
+                    {"$set": {"messages": current_session["messages"], "structuredData": structured}},
+                )
             else:
                 raise HTTPException(status_code=400, detail="Cannot retry")
         else:
-            current_session["messages"].append({
-                "role": "user", "text": command,
-                "attachedFiles": [f.filename for f in files]})
-            current_session["messages"].append({
-                "role": "model", "text": ai_text,
-                "variants": [ai_text], "activeVariant": 0,
-                "canRegenerate": True, "createdAt": datetime.now(timezone.utc)})
+            current_session["messages"].append(
+                {"role": "user", "text": command, "attachedFiles": [f.filename for f in files]}
+            )
+            current_session["messages"].append(
+                {
+                    "role": "model",
+                    "text": ai_text,
+                    "variants": [ai_text],
+                    "activeVariant": 0,
+                    "canRegenerate": True,
+                    "createdAt": datetime.now(timezone.utc),
+                }
+            )
             await state.sessions_col.update_one(
                 {"_id": ObjectId(sessionId)},
-                {"$set": {"messages": current_session["messages"],
-                          "structuredData": structured}})
+                {"$set": {"messages": current_session["messages"], "structuredData": structured}},
+            )
         session_id_out = sessionId
         filename_out = current_session.get("filename", "Export")
     else:
         filename = generate_chat_name(command, files)
         new_session = {
-            "userId": user["_id"], "filename": filename,
-            "workspace": workspace, "status": "active", "isPinned": False,
+            "userId": user["_id"],
+            "filename": filename,
+            "workspace": workspace,
+            "status": "active",
+            "isPinned": False,
             "messages": [
-                {"role": "user", "text": command,
-                 "attachedFiles": [f.filename for f in files],
-                 "createdAt": datetime.now(timezone.utc)},
-                {"role": "model", "text": ai_text,
-                 "variants": [ai_text], "activeVariant": 0,
-                 "canRegenerate": True, "createdAt": datetime.now(timezone.utc)},
+                {
+                    "role": "user",
+                    "text": command,
+                    "attachedFiles": [f.filename for f in files],
+                    "createdAt": datetime.now(timezone.utc),
+                },
+                {
+                    "role": "model",
+                    "text": ai_text,
+                    "variants": [ai_text],
+                    "activeVariant": 0,
+                    "canRegenerate": True,
+                    "createdAt": datetime.now(timezone.utc),
+                },
             ],
             "structuredData": structured,
             "createdAt": datetime.now(timezone.utc),
@@ -881,10 +1259,13 @@ async def extract(
         filename_out = filename
 
     return {
-        "success": True, "text": ai_text,
-        "sessionId": session_id_out, "structuredData": structured,
+        "success": True,
+        "text": ai_text,
+        "sessionId": session_id_out,
+        "structuredData": structured,
         "filename": f"{filename_out}.csv",
-        "provider": provider, "model": model_used,
+        "provider": provider,
+        "model": model_used,
     }
 
 

@@ -32,10 +32,6 @@ services:
         sync: false
       - key: CLOUDFLARE_ACCOUNT_ID
         sync: false
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_KEY

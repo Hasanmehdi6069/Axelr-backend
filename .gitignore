@@ -25,7 +25,16 @@ venv/
 .venv/
 env/
 ENV/
+env.backup
+# Environment & secrets
+.env
+.env.*
+env.backup
+*.backup
 
+# Recovery/backup files
+Recovery.html
+*.backup.html
 # Node modules
 node_modules/
 
@@ -57,14 +66,17 @@ models/**/*.pt
 models/**/*.pth
 models/**/*.onnx
 models/**/*.tflite
-models/**/*.pkl
 models/**/*.h5
 models/**/*.pb
 
-# Environment files
+# Environment files - PERMANENTLY IGNORE ALL SECRET FILES
 .env
+.env.local
+.env.*.local
 .env.*
 !.env.example
+!.env.template
+!.env.defaults
 
 # Test coverage
 .coverage

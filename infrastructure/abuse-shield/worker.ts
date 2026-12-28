@@ -2,10 +2,12 @@ interface Env {
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
   RENDER_HEALTH_URL: string;
-  RATE_LIMIT_MAX_REQUESTS: string;
+  RATE_LIMIT_GUEST_MAX: string;
+  RATE_LIMIT_FREE_MAX: string;
+  RATE_LIMIT_PRO_MAX: string;
+  RATE_LIMIT_BUSINESS_MAX: string;
+  RATE_LIMIT_ENTERPRISE_MAX: string;
   RATE_LIMIT_WINDOW_SECONDS: string;
-  RATE_LIMIT_TIER_PREMIUM_MAX: string;
-  RATE_LIMIT_TIER_FREE_MAX: string;
 }
 
 interface RateLimitResponse {
@@ -38,12 +40,19 @@ end
 async function rateLimit(env: Env, identifier: string, tier: string = 'free'): Promise<RateLimitResponse> {
   const now = Math.floor(Date.now() / 1000);
   const window = parseInt(env.RATE_LIMIT_WINDOW_SECONDS || '60');
-  
+
   let max: number;
-  if (tier === 'premium') {
-    max = parseInt(env.RATE_LIMIT_TIER_PREMIUM_MAX || env.RATE_LIMIT_MAX_REQUESTS || '1000');
+  const tierLower = tier.toLowerCase();
+  if (tierLower === 'enterprise') {
+    max = parseInt(env.RATE_LIMIT_ENTERPRISE_MAX || '500');
+  } else if (tierLower === 'business') {
+    max = parseInt(env.RATE_LIMIT_BUSINESS_MAX || '60');
+  } else if (tierLower === 'pro') {
+    max = parseInt(env.RATE_LIMIT_PRO_MAX || '30');
+  } else if (tierLower === 'guest') {
+    max = parseInt(env.RATE_LIMIT_GUEST_MAX || '1');
   } else {
-    max = parseInt(env.RATE_LIMIT_TIER_FREE_MAX || env.RATE_LIMIT_MAX_REQUESTS || '100');
+    max = parseInt(env.RATE_LIMIT_FREE_MAX || '1');
   }
 
   const response = await fetch(`${env.UPSTASH_REDIS_REST_URL}/eval`, {
@@ -73,9 +82,11 @@ async function rateLimit(env: Env, identifier: string, tier: string = 'free'): P
 
 function getTierFromToken(authHeader: string | null): string {
   if (!authHeader) return 'free';
-  if (authHeader.toLowerCase().startsWith('bearer premium')) {
-    return 'premium';
-  }
+  const lower = authHeader.toLowerCase();
+  if (lower.includes('enterprise')) return 'enterprise';
+  if (lower.includes('business')) return 'business';
+  if (lower.includes('pro')) return 'pro';
+  if (lower.includes('guest')) return 'guest';
   return 'free';
 }
 
@@ -92,7 +103,7 @@ export default {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
     const authHeader = request.headers.get('Authorization');
     const tier = getTierFromToken(authHeader);
-    
+
     const token = authHeader || ip;
     const identifier = `rate:${Buffer.from(token).toString('base64')}`;
 
@@ -146,7 +157,7 @@ export default {
         const healthUrl = env.RENDER_HEALTH_URL || 'https://axelr-backend.onrender.com/health';
         await fetch(healthUrl, {
           method: 'GET',
-          headers: { 
+          headers: {
             'User-Agent': 'Cloudflare-Worker-KeepAlive',
             'CF-Edge-IP': '127.0.0.1'
           },

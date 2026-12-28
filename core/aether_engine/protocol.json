@@ -1,0 +1,303 @@
+{
+  "protocol": "axelr-ipc",
+  "version": "1.0.0",
+  "transport": {
+    "kind": "websocket",
+    "host": "127.0.0.1",
+    "port": 8765,
+    "path": "/axelr/v1",
+    "encoding": "utf-8 json text frames",
+    "max_frame_bytes": 2097152
+  },
+  "envelope": {
+    "required": [
+      "type",
+      "id",
+      "payload"
+    ],
+    "type": "string \u2014 command name (c2s) or event name (s2c)",
+    "id": "integer \u2014 client-assigned correlation id; server echoes it verbatim",
+    "payload": "object \u2014 command arguments or event data (never null; use {})",
+    "ok": "boolean \u2014 required on replies (true=success, false=error); absent on commands",
+    "payload.code": "string \u2014 error code (when ok=false)",
+    "payload.message": "string \u2014 human-readable error (when ok=false)"
+  },
+  "security": {
+    "bind": "127.0.0.1 only; never 0.0.0.0",
+    "origin_check": "exact loopback/extension allowlist; remote web origins rejected",
+    "auth_token": "init payload auth_token; required whenever AXELR_IPC_TOKEN is configured",
+    "required_when_token_configured": true
+  },
+  "handshake": {
+    "timeout_ms": 2000,
+    "client_first_frame": {
+      "type": "init",
+      "id": 0,
+      "payload": {
+        "client_version": "2.2.0",
+        "tier": "auto",
+        "language": "en",
+        "auth_token": "optional unless server token configured"
+      }
+    },
+    "server_reply": {
+      "type": "ready",
+      "id": 0,
+      "ok": true,
+      "payload": {
+        "session_id": "uuid4",
+        "server_version": "2.2.0",
+        "protocol_version": "1.0.0",
+        "tier": "Layer0|Nano|Feather|Spark|Prime|Apex|Master",
+        "exclusive": true,
+        "owner": "aether",
+        "model_id": "selected locked model or null",
+        "production_ready": "bool"
+      }
+    }
+  },
+  "commands": {
+    "init": {
+      "payload": {
+        "client_version": "string",
+        "tier": "Layer0|Nano|Feather|Spark|Prime|Apex|Master|auto",
+        "language": "string",
+        "auth_token": "string optional"
+      },
+      "reply": "ready"
+    },
+    "transcribe": {
+      "payload": {
+        "log_mel": [
+          [
+            "float"
+          ]
+        ],
+        "sample_rate": "int"
+      },
+      "reply": "transcript"
+    },
+    "transcribe_pcm": {
+      "payload": {
+        "pcm": [
+          "int16"
+        ],
+        "sample_rate": "int",
+        "language": "string",
+        "model_id": "string optional"
+      },
+      "reply": "transcript",
+      "_note": "bounded by max_frame_bytes; runtime must be a production-gated locked Aether model"
+    },
+    "correct": {
+      "payload": {
+        "word": "string"
+      },
+      "reply": "correct_result"
+    },
+    "calibrate": {
+      "payload": {
+        "logit": "float"
+      },
+      "reply": "calibrate_result"
+    },
+    "context": {
+      "payload": {
+        "window_title": "string",
+        "active_text": "string",
+        "cursor_position": "int",
+        "timestamp": "float"
+      },
+      "reply": "context_ack"
+    },
+    "drain": {
+      "payload": {},
+      "reply": "drain_result"
+    },
+    "ping": {
+      "payload": {},
+      "reply": "pong"
+    },
+    "shutdown": {
+      "payload": {},
+      "reply": "shutdown_ack"
+    },
+    "resume": {
+      "payload": {
+        "session_id": "string"
+      },
+      "reply": "resumed"
+    },
+    "degrade_status": {
+      "payload": {},
+      "reply": "degrade_status"
+    },
+    "cancel": {
+      "payload": {
+        "id": "int"
+      },
+      "reply": "cancelled",
+      "_note": "payload.id is the TARGET command id, distinct from the envelope id of the cancel frame itself"
+    },
+    "config": {
+      "payload": {
+        "tier": "Layer0|Nano|Feather|Spark|Prime|Apex|Master|auto",
+        "language": "string"
+      },
+      "reply": "context_ack"
+    },
+    "models": {
+      "payload": {},
+      "reply": "models_result"
+    },
+    "gate": {
+      "payload": {
+        "model_id": "string optional"
+      },
+      "reply": "gate_result"
+    },
+    "health": {
+      "payload": {},
+      "reply": "health_result"
+    }
+  },
+  "events": {
+    "ready": {
+      "payload": {
+        "session_id": "string",
+        "server_version": "string",
+        "protocol_version": "string",
+        "tier": "string",
+        "exclusive": "bool",
+        "owner": "string"
+      }
+    },
+    "transcript": {
+      "payload": {
+        "text": "string",
+        "tokens": [
+          {
+            "text": "string",
+            "confidence": "float",
+            "token_id": "int"
+          }
+        ]
+      }
+    },
+    "correct_result": {
+      "payload": {
+        "word": "string",
+        "corrected": "string",
+        "score": "float"
+      }
+    },
+    "calibrate_result": {
+      "payload": {
+        "raw_logit": "float",
+        "calibrated": "float",
+        "temperature": "float"
+      }
+    },
+    "context_ack": {
+      "payload": {
+        "domain_hints": [
+          "string"
+        ],
+        "biasing_terms": [
+          "string"
+        ],
+        "boost": "float"
+      }
+    },
+    "drain_result": {
+      "payload": {
+        "text": "string",
+        "consumed": "int"
+      }
+    },
+    "pong": {
+      "payload": {}
+    },
+    "shutdown_ack": {
+      "payload": {}
+    },
+    "error": {
+      "payload": {
+        "code": "string",
+        "message": "string"
+      }
+    },
+    "resumed": {
+      "payload": {
+        "session_id": "string"
+      }
+    },
+    "degrade_status": {
+      "payload": {
+        "shed_count": "int",
+        "rungs": [
+          {
+            "name": "string",
+            "active": "bool"
+          }
+        ]
+      }
+    },
+    "rate_limited": {
+      "payload": {
+        "retry_after_ms": "int"
+      }
+    },
+    "cancelled": {
+      "payload": {
+        "cancelled_id": "int"
+      }
+    },
+    "streaming_partial": {
+      "payload": {
+        "text": "string",
+        "cursor": "int",
+        "ts": "float",
+        "seq": "int"
+      },
+      "_note": "server-initiated; seq is monotonic per session; no client command starts it in v1"
+    },
+    "models_result": {
+      "payload": {
+        "models": [
+          "object"
+        ]
+      }
+    },
+    "gate_result": {
+      "payload": {
+        "production_ready": "bool",
+        "models": [
+          "object"
+        ]
+      }
+    },
+    "health_result": {
+      "payload": {
+        "ok": "bool",
+        "tier": "string",
+        "model_id": "string|null"
+      }
+    }
+  },
+  "error_codes": [
+    "bad_handshake",
+    "bad_json",
+    "internal_error",
+    "model_not_production_ready",
+    "no_provider_available",
+    "payload_too_large",
+    "protocol_mismatch",
+    "rate_limit",
+    "runtime_unavailable",
+    "session_closed",
+    "unauthorized",
+    "unknown_command",
+    "unsupported_payload"
+  ]
+}

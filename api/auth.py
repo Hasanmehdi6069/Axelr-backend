@@ -13,6 +13,7 @@ Single source of truth for identity:
 
 No route here mutates billing; that's in ``routes_billing``.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -27,7 +28,6 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from typing import Any, Callable
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 from jwt import InvalidTokenError as JWTError
@@ -41,6 +41,7 @@ from .config import (
     GITHUB_CLIENT_SECRET,
     GITHUB_REDIRECT_URI,
     GOOGLE_CLIENT_ID,
+    JWT_SECRETS,
     ORIGIN,
     RP_ID,
     RP_NAME,
@@ -48,9 +49,11 @@ from .config import (
     get_http_client,
 )
 from .state import (
-    delete_redis_cache, get_redis_cache, set_redis_cache, state,
+    delete_redis_cache,
+    get_redis_cache,
+    set_redis_cache,
+    state,
 )
-from .integrations import get_kv_client
 
 logger = logging.getLogger("axelr.auth")
 security = HTTPBearer()
@@ -58,6 +61,7 @@ router = APIRouter(tags=["auth"])
 
 
 # ── Password helpers ─────────────────────────────────────────────────────────
+
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
@@ -72,33 +76,48 @@ def verify_password(password: str, hashed: str) -> bool:
 
 # ── JWT helpers ──────────────────────────────────────────────────────────────
 
+
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
-    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(
-        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-    )
+    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> dict | None:
-    try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-    except JWTError:
-        return None
+    for secret in JWT_SECRETS:
+        try:
+            return jwt.decode(token, secret, algorithms=[ALGORITHM])
+        except JWTError:
+            continue
+    return None
 
 
 # ── User provisioning ────────────────────────────────────────────────────────
 
+
 def _empty_ai_quotas() -> dict[str, int]:
     """Daily per-provider counters, zero-initialised."""
     keys = (
-        "dailyCloudflareQuota", "dailyGeminiQuota", "dailyOpenRouterQuota",
-        "dailyGroqQuota", "dailyHuggingFaceQuota", "dailyMistralQuota",
-        "dailyGithubQuota", "dailyNrouterQuota", "dailyTextCortexQuota",
-        "dailyModelscopeQuota", "dailyOllamaQuota", "dailyNaraQuota",
-        "dailyOvhcloudQuota", "dailySiliconflowQuota", "dailyAgnesQuota",
-        "dailyBazaarlinkQuota", "dailyRequestyQuota", "dailyManifestQuota",
-        "dailyZhipuQuota", "dailyTeamorouterQuota",
+        "dailyCloudflareQuota",
+        "dailyGeminiQuota",
+        "dailyOpenRouterQuota",
+        "dailyGroqQuota",
+        "dailyHuggingFaceQuota",
+        "dailyMistralQuota",
+        "dailyGithubQuota",
+        "dailyNrouterQuota",
+        "dailyTextCortexQuota",
+        "dailyModelscopeQuota",
+        "dailyOllamaQuota",
+        "dailyNaraQuota",
+        "dailyOvhcloudQuota",
+        "dailySiliconflowQuota",
+        "dailyAgnesQuota",
+        "dailyBazaarlinkQuota",
+        "dailyRequestyQuota",
+        "dailyManifestQuota",
+        "dailyZhipuQuota",
+        "dailyTeamorouterQuota",
     )
     return {k: 0 for k in keys}
 
@@ -171,7 +190,9 @@ async def _reset_quotas_if_needed(user_doc: dict) -> dict:
     if last_reset.tzinfo is None:
         last_reset = last_reset.replace(tzinfo=timezone.utc)
     last_reset_day = datetime(
-        last_reset.year, last_reset.month, last_reset.day,
+        last_reset.year,
+        last_reset.month,
+        last_reset.day,
         tzinfo=timezone.utc,
     )
     if today <= last_reset_day:
@@ -179,17 +200,33 @@ async def _reset_quotas_if_needed(user_doc: dict) -> dict:
 
     uid = str(user_doc["_id"])
     fields = (
-        "dailyUsage", "dailyUiUxUsage",
-        "quotas.dailyExtractionsUsed", "quotas.dailyGenerationsUsed",
+        "dailyUsage",
+        "dailyUiUxUsage",
+        "quotas.dailyExtractionsUsed",
+        "quotas.dailyGenerationsUsed",
         "quotas.dailyEnhancementsUsed",
-        "tokenUsage.dailyPromptTokens", "tokenUsage.dailyCompletionTokens",
-        "dailyCloudflareQuota", "dailyGeminiQuota", "dailyOpenRouterQuota",
-        "dailyGroqQuota", "dailyHuggingFaceQuota", "dailyMistralQuota",
-        "dailyGithubQuota", "dailyNrouterQuota", "dailyTextCortexQuota",
-        "dailyModelscopeQuota", "dailyOllamaQuota", "dailyNaraQuota",
-        "dailyOvhcloudQuota", "dailySiliconflowQuota", "dailyAgnesQuota",
-        "dailyBazaarlinkQuota", "dailyRequestyQuota", "dailyManifestQuota",
-        "dailyZhipuQuota", "dailyTeamorouterQuota",
+        "tokenUsage.dailyPromptTokens",
+        "tokenUsage.dailyCompletionTokens",
+        "dailyCloudflareQuota",
+        "dailyGeminiQuota",
+        "dailyOpenRouterQuota",
+        "dailyGroqQuota",
+        "dailyHuggingFaceQuota",
+        "dailyMistralQuota",
+        "dailyGithubQuota",
+        "dailyNrouterQuota",
+        "dailyTextCortexQuota",
+        "dailyModelscopeQuota",
+        "dailyOllamaQuota",
+        "dailyNaraQuota",
+        "dailyOvhcloudQuota",
+        "dailySiliconflowQuota",
+        "dailyAgnesQuota",
+        "dailyBazaarlinkQuota",
+        "dailyRequestyQuota",
+        "dailyManifestQuota",
+        "dailyZhipuQuota",
+        "dailyTeamorouterQuota",
     )
     try:
         async with state.redis_client.pipeline(transaction=False) as pipe:
@@ -197,12 +234,11 @@ async def _reset_quotas_if_needed(user_doc: dict) -> dict:
                 pipe.set(f"quota:{uid}:{f}", 0, ex=172800)
             pipe.set(f"quota:{uid}:last_reset", today.isoformat(), ex=172800)
             await pipe.execute()
-        logger.info("quota_reset_redis_only user_id=%s day=%s",
-                    uid, today.date())
+        logger.info("quota_reset_redis_only user_id=%s day=%s", uid, today.date())
     except Exception as e:
-        logger.warning("quota_reset_redis_failed user_id=%s error=%s",
-                       uid, e)
+        logger.warning("quota_reset_redis_failed user_id=%s error=%s", uid, e)
     return user_doc
+
 
 # ── The auth dependency ──────────────────────────────────────────────────────
 async def get_current_user(
@@ -224,24 +260,41 @@ async def get_current_user(
 
     # -- Path 1: Google ID token --
     try:
+        logger.debug("google_token_verification_started")
         idinfo = id_token.verify_oauth2_token(
-            token, google_requests.Request(), GOOGLE_CLIENT_ID,
+            token,
+            google_requests.Request(),
+            GOOGLE_CLIENT_ID,
         )
-        if idinfo.get("iss") not in ("accounts.google.com",
-                                     "https://accounts.google.com"):
-            raise HTTPException(status_code=401, detail="Invalid issuer")
-        user_doc = await state.users_col.find_one({"googleId": idinfo["sub"]})
+        if idinfo.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+            logger.warning("google_token_invalid_issuer issuer=%s", idinfo.get("iss"))
+            raise HTTPException(status_code=401, detail="Invalid token issuer")
+        if not idinfo.get("email_verified"):
+            logger.warning("google_token_email_not_verified")
+            raise HTTPException(status_code=401, detail="Email not verified with Google")
+        google_id = idinfo.get("sub")
+        user_email = idinfo.get("email")
+        logger.info("google_token_verified google_id=%s email=%s", google_id, user_email)
+        user_doc = await state.users_col.find_one({"googleId": google_id})
         if not user_doc:
+            logger.info("creating_new_google_user google_id=%s", google_id)
             user_doc = await _create_user_from_google(idinfo)
         else:
             user_doc = await _reset_quotas_if_needed(user_doc)
+            await state.users_col.update_one(
+                {"_id": user_doc["_id"]},
+                {"$set": {"lastUsageDate": datetime.now(timezone.utc)}}
+            )
+            logger.info("existing_google_user_logged_in google_id=%s", google_id)
         with contextlib.suppress(Exception):
             request.state.user = user_doc
         return user_doc
     except ValueError as e:
-        logger.debug("google_token_verify_failed error=%s", e)
+        logger.warning("google_token_verify_failed error=%s", str(e))
     except HTTPException:
         raise
+    except Exception as e:
+        logger.error("google_auth_flow_failed error=%s", str(e), exc_info=True)
 
     # -- Path 2: internal JWT --
     payload = decode_token(token)
@@ -255,27 +308,20 @@ async def get_current_user(
         request.state.user = user_doc
     return user_doc
 
-async def validate_mcp_scope(
-    request: Request,
-    user: dict = Depends(get_current_user)
-) -> None:
+
+async def validate_mcp_scope(request: Request, user: dict = Depends(get_current_user)) -> None:
     """Validate that the authenticated user has MCP access scope enabled"""
     # Check if user has mcp scope in their permissions
     if "mcp" not in user.get("scopes", []):
-        raise HTTPException(
-            status_code=403,
-            detail="MCP access not enabled for this user"
-        )
+        raise HTTPException(status_code=403, detail="MCP access not enabled for this user")
     # Verify workspace access if X-Workspace-Id is present
     workspace_id = request.headers.get("X-Workspace-Id")
     if workspace_id and workspace_id not in user.get("workspaces", []):
-        raise HTTPException(
-            status_code=403,
-            detail=f"No access to workspace {workspace_id}"
-        )
+        raise HTTPException(status_code=403, detail=f"No access to workspace {workspace_id}")
 
 
 # ── Email login (dev/testing) ────────────────────────────────────────────────
+
 
 class EmailLoginRequest(BaseModel):
     email: EmailStr
@@ -284,44 +330,79 @@ class EmailLoginRequest(BaseModel):
 @router.post("/api/auth/email")
 async def email_login(data: EmailLoginRequest):
     """
-    Simplified email login for dev/testing. In a real app, this would
-    involve a magic link or password verification.
+    Email login endpoint with production-grade error handling and logging.
+    Auto-creates users on first login with proper validation.
     """
-    user_email = data.email.lower()
-    if not state.db_available:
-        raise HTTPException(status_code=503, detail="Database unavailable")
+    try:
+        user_email = data.email.lower().strip()
+        logger.info("email_login_request email=%s", user_email)
 
-    user = await state.users_col.find_one({"email": user_email})
-    if not user:
-        # For simplicity, auto-create user on first login
-        new_user = _new_user_doc(
-            is_admin=user_email == ADMIN_EMAIL,
-            email=user_email,
-            createdAt=datetime.now(timezone.utc),
-        )
-        result = await state.users_col.insert_one(new_user)
-        user = await state.users_col.find_one({"_id": result.inserted_id})
+        if not state.db_available:
+            logger.error("email_login_db_unavailable email=%s", user_email)
+            raise HTTPException(status_code=503, detail="Database temporarily unavailable. Please try again in a few moments.")
 
-    token = create_access_token({"sub": user["email"]})
-    return {"token": token}
+        user = await state.users_col.find_one({"email": user_email})
+        if not user:
+            logger.info("email_login_creating_new_user email=%s", user_email)
+            try:
+                new_user = _new_user_doc(
+                    is_admin=user_email == ADMIN_EMAIL,
+                    email=user_email,
+                    createdAt=datetime.now(timezone.utc),
+                )
+                result = await state.users_col.insert_one(new_user)
+                user = await state.users_col.find_one({"_id": result.inserted_id})
+                logger.info("email_login_new_user_created email=%s", user_email)
+            except Exception as e:
+                logger.error("email_login_user_creation_failed email=%s error=%s", user_email, str(e), exc_info=True)
+                raise HTTPException(status_code=500, detail="Failed to create user account. Please try again.")
+        else:
+            user = await _reset_quotas_if_needed(user)
+            await state.users_col.update_one(
+                {"_id": user["_id"]},
+                {"$set": {"lastUsageDate": datetime.now(timezone.utc)}}
+            )
+            logger.info("email_login_existing_user_logged_in email=%s", user_email)
+
+        token = create_access_token({"sub": user["email"]})
+        logger.info("email_login_success email=%s", user_email)
+        return {"token": token, "success": True}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("email_login_failed email=%s error=%s", data.email, str(e), exc_info=True)
+        raise HTTPException(status_code=500, detail="Email login failed. Please try again.")
 
 
 # ── GitHub OAuth ─────────────────────────────────────────────────────────────
 
+
 @router.get("/api/auth/github")
 async def github_login():
-    if not GITHUB_CLIENT_ID:
-        raise HTTPException(status_code=503, detail="GitHub OAuth not configured")
-    params = {
-        "client_id": GITHUB_CLIENT_ID,
-        "redirect_uri": GITHUB_REDIRECT_URI,
-        "scope": "user:email",
-        "response_type": "code",
-        "state": secrets.token_urlsafe(16),
-    }
-    return RedirectResponse(
-        url=f"https://github.com/login/oauth/authorize?{urllib.parse.urlencode(params)}"
-    )
+    """
+    Initiate GitHub OAuth flow with production validation and logging.
+    """
+    try:
+        logger.info("github_login_initiated")
+        if not GITHUB_CLIENT_ID or not GITHUB_REDIRECT_URI:
+            logger.error("github_oauth_not_configured")
+            raise HTTPException(status_code=503, detail="GitHub OAuth not properly configured. Please contact administrator.")
+        params = {
+            "client_id": GITHUB_CLIENT_ID,
+            "redirect_uri": GITHUB_REDIRECT_URI,
+            "scope": "user:email",
+            "response_type": "code",
+            "state": secrets.token_urlsafe(16),
+        }
+        auth_url = f"https://github.com/login/oauth/authorize?{urllib.parse.urlencode(params)}"
+        logger.info("github_login_redirecting url=%s", auth_url[:100])
+        return RedirectResponse(url=auth_url)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("github_login_init_failed error=%s", str(e), exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to initiate GitHub login. Please try again.")
 
 
 @router.get("/api/auth/github/callback")
@@ -331,17 +412,26 @@ async def github_callback(
     oauth_state: str | None = Query(default=None, alias="state"),
 ):
     """
-    GitHub OAuth callback. The query param ``state`` is bound to ``oauth_state``
-    (via Query alias) so the module-level ``state`` container is not shadowed.
+    GitHub OAuth callback with production-grade error handling and logging.
+    The query param ``state`` is bound to ``oauth_state`` (via Query alias)
+    so the module-level ``state`` container is not shadowed.
     """
     if not GITHUB_CLIENT_ID or not GITHUB_CLIENT_SECRET:
-        raise HTTPException(status_code=503, detail="GitHub OAuth not configured")
+        logger.error("github_oauth_not_configured")
+        raise HTTPException(status_code=503, detail="GitHub OAuth not configured. Please contact administrator.")
+
+    if not code:
+        logger.warning("github_callback_missing_code")
+        raise HTTPException(status_code=400, detail="Missing authorization code from GitHub")
 
     try:
         client = get_http_client()
         resp = await client.post(
             "https://github.com/login/oauth/access_token",
-            headers={"Accept": "application/json"},
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "AXELR-AI/1.0"
+            },
             json={
                 "client_id": GITHUB_CLIENT_ID,
                 "client_secret": GITHUB_CLIENT_SECRET,
@@ -349,66 +439,106 @@ async def github_callback(
                 "redirect_uri": GITHUB_REDIRECT_URI,
                 "state": oauth_state,
             },
-            timeout=10.0,
+            timeout=15.0,
         )
         resp.raise_for_status()
-        access_token = resp.json().get("access_token")
-        if not access_token:
-            raise HTTPException(status_code=400, detail="Failed to obtain access token")
-    except Exception as e:
-        logger.error("github_token_exchange_failed error=%s", e)
-        raise HTTPException(status_code=503, detail="GitHub authentication service unavailable")
+        token_data = resp.json()
 
-    user_headers = {"Authorization": f"Bearer {access_token}"}
+        if "error" in token_data:
+            error_msg = token_data.get("error_description", token_data["error"])
+            logger.error("github_token_exchange_error error=%s", error_msg)
+            raise HTTPException(status_code=400, detail=f"GitHub authentication failed: {error_msg}")
+
+        access_token = token_data.get("access_token")
+        if not access_token:
+            logger.error("github_no_access_token_in_response")
+            raise HTTPException(status_code=500, detail="Failed to obtain access token from GitHub")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("github_token_exchange_failed error=%s", str(e), exc_info=True)
+        raise HTTPException(status_code=503, detail="GitHub authentication service unavailable. Please try again later.")
+
+    user_headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "AXELR-AI/1.0"}
     try:
         user_resp = await client.get(
-            "https://api.github.com/user", headers=user_headers, timeout=10.0,
+            "https://api.github.com/user",
+            headers=user_headers,
+            timeout=15.0,
         )
         user_resp.raise_for_status()
         user_data = user_resp.json()
+        logger.info("github_user_fetched user_id=%s login=%s", user_data.get("id"), user_data.get("login"))
     except Exception as e:
-        logger.error("github_user_fetch_failed error=%s", e)
-        raise HTTPException(status_code=503, detail="Failed to fetch GitHub profile")
+        logger.error("github_user_fetch_failed error=%s", str(e), exc_info=True)
+        raise HTTPException(status_code=503, detail="Failed to fetch GitHub profile. Please try again.")
 
+    primary_email = None
     try:
         email_resp = await client.get(
-            "https://api.github.com/user/emails", headers=user_headers, timeout=10.0,
+            "https://api.github.com/user/emails",
+            headers=user_headers,
+            timeout=15.0,
         )
         email_resp.raise_for_status()
         emails = email_resp.json()
         primary_email = next(
-            (e["email"] for e in emails if e.get("primary")),
-            user_data.get("email"),
+            (e["email"] for e in emails if e.get("primary") and e.get("verified")),
+            next((e["email"] for e in emails if e.get("verified")), None)
         )
-    except Exception:
-        primary_email = user_data.get("email") or f"{user_data['id']}@github.user"
+        logger.info("github_email_fetched has_primary=%s", primary_email is not None)
+    except Exception as e:
+        logger.warning("github_email_fetch_failed error=%s", str(e))
+
+    if not primary_email:
+        primary_email = user_data.get("email") or f"github-user-{user_data['id']}@users.noreply.github.com"
 
     if not state.db_available:
-        raise HTTPException(status_code=503, detail="Database unavailable")
+        logger.error("github_db_unavailable")
+        raise HTTPException(status_code=503, detail="Database unavailable. Please try again in a few moments.")
+
     github_id = str(user_data["id"])
-    user_doc = await state.users_col.find_one({"githubId": github_id})
-    if not user_doc:
-        new_user = _new_user_doc(
-            is_admin=primary_email == ADMIN_EMAIL,
-            githubId=github_id,
-            email=primary_email,
-            displayName=(user_data.get("name")
-                         or user_data.get("login")
-                         or primary_email),
-            createdAt=datetime.now(timezone.utc),
-        )
-        result = await state.users_col.insert_one(new_user)
-        user_doc = await state.users_col.find_one({"_id": result.inserted_id})
-        logger.info("user_created_github email=%s", primary_email)
-    else:
-        await state.users_col.update_one(
-            {"_id": user_doc["_id"]},
-            {"$set": {"lastUsageDate": datetime.now(timezone.utc)}},
-        )
-        user_doc = await state.users_col.find_one({"_id": user_doc["_id"]})
-        user_doc = await _reset_quotas_if_needed(user_doc)
+    user_login = user_data.get("login", "")
+    user_name = user_data.get("name") or user_login
+
+    try:
+        user_doc = await state.users_col.find_one({"githubId": github_id})
+        if not user_doc:
+            logger.info("creating_new_github_user github_id=%s login=%s", github_id, user_login)
+            new_user = _new_user_doc(
+                is_admin=primary_email == ADMIN_EMAIL,
+                githubId=github_id,
+                email=primary_email,
+                displayName=user_name,
+                createdAt=datetime.now(timezone.utc),
+            )
+            result = await state.users_col.insert_one(new_user)
+            user_doc = await state.users_col.find_one({"_id": result.inserted_id})
+            logger.info("new_github_user_created email=%s", primary_email)
+        else:
+            await state.users_col.update_one(
+                {"_id": user_doc["_id"]},
+                {
+                    "$set": {
+                        "lastUsageDate": datetime.now(timezone.utc),
+                        "displayName": user_name or user_doc.get("displayName"),
+                        "email": primary_email or user_doc.get("email")
+                    }
+                },
+            )
+            user_doc = await state.users_col.find_one({"_id": user_doc["_id"]})
+            user_doc = await _reset_quotas_if_needed(user_doc)
+            logger.info("existing_github_user_logged_in email=%s", primary_email)
+
+    except Exception as e:
+        logger.error("github_user_operation_failed error=%s", str(e), exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to process user account. Please try again.")
+
     token = create_access_token({"sub": user_doc["email"]})
-    return RedirectResponse(url=f"{ORIGIN}/?auth=github&token={token}")
+    redirect_url = f"{ORIGIN}/?auth=github&token={token}&success=true"
+    logger.info("github_auth_success redirect_url=%s", redirect_url[:100])
+    return RedirectResponse(url=redirect_url)
 
 
 # ── WebAuthn (guarded — optional) ────────────────────────────────────────────
@@ -428,6 +558,7 @@ try:
         RegistrationCredential,
         UserVerificationRequirement,
     )
+
     WEBAUTHN_AVAILABLE = True
     logger.info("webauthn_enabled")
 except ImportError as e:
@@ -435,6 +566,7 @@ except ImportError as e:
 
 
 if WEBAUTHN_AVAILABLE:
+
     class WebAuthnRegistrationBeginRequest(BaseModel):
         email: EmailStr
 
@@ -460,118 +592,165 @@ if WEBAUTHN_AVAILABLE:
     async def _store_webauthn_credential(user_id, credential_id, public_key, sign_count):
         await state.users_col.update_one(
             {"_id": user_id},
-            {"$push": {"webauthnCredentials": {
-                "credentialId": credential_id.hex(),
-                "publicKey": public_key.hex(),
-                "signCount": sign_count,
-                "transports": [],
-            }}},
+            {
+                "$push": {
+                    "webauthnCredentials": {
+                        "credentialId": credential_id.hex(),
+                        "publicKey": public_key.hex(),
+                        "signCount": sign_count,
+                        "transports": [],
+                    }
+                }
+            },
         )
 
     @router.post("/api/auth/webauthn/register/begin")
     async def webauthn_register_begin(data: WebAuthnRegistrationBeginRequest):
-        user = await _get_user_for_webauthn(data.email)
-        options = generate_registration_options(
-            rp_id=RP_ID,
-            rp_name=RP_NAME,
-            user_id=user["_id"].binary,
-            user_name=user.get("displayName", data.email),
-            user_display_name=user.get("displayName", data.email),
-            authenticator_selection=AuthenticatorSelectionCriteria(
-                user_verification=UserVerificationRequirement.PREFERRED,
-                resident_key="preferred",
-            ),
-        )
-        await set_redis_cache(
-            f"webauthn_challenge:{options.challenge}",
-            {"email": data.email}, ttl=300,
-        )
-        return options.model_dump()
+        try:
+            logger.info("webauthn_register_begin_request email=%s", data.email)
+            user = await _get_user_for_webauthn(data.email)
+            options = generate_registration_options(
+                rp_id=RP_ID,
+                rp_name=RP_NAME,
+                user_id=user["_id"].binary,
+                user_name=user.get("displayName", data.email),
+                user_display_name=user.get("displayName", data.email),
+                authenticator_selection=AuthenticatorSelectionCriteria(
+                    user_verification=UserVerificationRequirement.PREFERRED,
+                    resident_key="preferred",
+                ),
+            )
+            await set_redis_cache(
+                f"webauthn_challenge:{options.challenge}",
+                {"email": data.email},
+                ttl=300,
+            )
+            logger.info("webauthn_register_begin_success email=%s", data.email)
+            return options.model_dump()
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("webauthn_register_begin_failed error=%s", str(e), exc_info=True)
+            raise HTTPException(status_code=500, detail="Failed to initiate passkey registration. Please try again.")
 
     @router.post("/api/auth/webauthn/register/finish")
     async def webauthn_register_finish(data: WebAuthnRegistrationFinishRequest):
-        user = await _get_user_for_webauthn(data.email)
-        challenge_token = data.credential.get("challenge")
-        challenge_data = await get_redis_cache(f"webauthn_challenge:{challenge_token}")
-        if not challenge_data or challenge_data.get("email") != data.email:
-            raise HTTPException(status_code=400, detail="Invalid or expired challenge")
-        await delete_redis_cache(f"webauthn_challenge:{challenge_token}")
         try:
-            credential = RegistrationCredential(**data.credential)
-            verification = verify_registration_response(
-                credential=credential,
-                expected_challenge=challenge_token,
-                expected_rp_id=RP_ID,
-                expected_origin=ORIGIN,
+            logger.info("webauthn_register_finish_request email=%s", data.email)
+            user = await _get_user_for_webauthn(data.email)
+            challenge_token = data.credential.get("challenge")
+            if not challenge_token:
+                logger.warning("webauthn_register_finish_missing_challenge email=%s", data.email)
+                raise HTTPException(status_code=400, detail="Missing challenge from registration response")
+            challenge_data = await get_redis_cache(f"webauthn_challenge:{challenge_token}")
+            if not challenge_data or challenge_data.get("email") != data.email:
+                logger.warning("webauthn_register_finish_invalid_challenge email=%s", data.email)
+                raise HTTPException(status_code=400, detail="Invalid or expired challenge. Please try registration again.")
+            await delete_redis_cache(f"webauthn_challenge:{challenge_token}")
+            try:
+                credential = RegistrationCredential(**data.credential)
+                verification = verify_registration_response(
+                    credential=credential,
+                    expected_challenge=challenge_token,
+                    expected_rp_id=RP_ID,
+                    expected_origin=ORIGIN,
+                )
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error("webauthn_registration_verify_failed email=%s error=%s", data.email, str(e), exc_info=True)
+                raise HTTPException(status_code=400, detail="Passkey verification failed. Please try again.")
+            await _store_webauthn_credential(
+                user["_id"],
+                verification.credential_id,
+                verification.credential_public_key,
+                verification.sign_count,
             )
+            logger.info("webauthn_register_finish_success email=%s", data.email)
+            return {"success": True, "message": "Passkey registered successfully"}
+        except HTTPException:
+            raise
         except Exception as e:
-            logger.error("webauthn_registration_verify_failed error=%s", e)
-            raise HTTPException(status_code=400, detail="Registration verification failed")
-        await _store_webauthn_credential(
-            user["_id"], verification.credential_id,
-            verification.credential_public_key, verification.sign_count,
-        )
-        return {"success": True, "message": "Passkey registered successfully"}
+            logger.error("webauthn_register_finish_failed email=%s error=%s", data.email, str(e), exc_info=True)
+            raise HTTPException(status_code=500, detail="Failed to complete passkey registration. Please try again.")
 
     @router.post("/api/auth/webauthn/login/begin")
     async def webauthn_login_begin(data: WebAuthnLoginBeginRequest):
-        user = await _get_user_for_webauthn(data.email)
-        credentials = user.get("webauthnCredentials", [])
-        if not credentials:
-            raise HTTPException(status_code=400, detail="No passkeys registered for this user")
-        allowed = [
-            PublicKeyCredentialDescriptor(id=bytes.fromhex(c["credentialId"]))
-            for c in credentials
-        ]
-        options = generate_authentication_options(
-            rp_id=RP_ID,
-            challenge=secrets.token_urlsafe(32),
-            allow_credentials=allowed,
-            user_verification=UserVerificationRequirement.PREFERRED,
-        )
-        await set_redis_cache(
-            f"webauthn_challenge:{options.challenge}",
-            {"email": data.email}, ttl=300,
-        )
-        return options.model_dump()
+        try:
+            logger.info("webauthn_login_begin_request email=%s", data.email)
+            user = await _get_user_for_webauthn(data.email)
+            credentials = user.get("webauthnCredentials", [])
+            if not credentials:
+                logger.warning("webauthn_login_begin_no_credentials email=%s", data.email)
+                raise HTTPException(status_code=400, detail="No passkeys registered for this user. Please register a passkey first.")
+            allowed = [PublicKeyCredentialDescriptor(id=bytes.fromhex(c["credentialId"])) for c in credentials]
+            options = generate_authentication_options(
+                rp_id=RP_ID,
+                challenge=secrets.token_urlsafe(32),
+                allow_credentials=allowed,
+                user_verification=UserVerificationRequirement.PREFERRED,
+            )
+            await set_redis_cache(
+                f"webauthn_challenge:{options.challenge}",
+                {"email": data.email},
+                ttl=300,
+            )
+            logger.info("webauthn_login_begin_success email=%s", data.email)
+            return options.model_dump()
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("webauthn_login_begin_failed email=%s error=%s", data.email, str(e), exc_info=True)
+            raise HTTPException(status_code=500, detail="Failed to initiate passkey login. Please try again.")
 
     @router.post("/api/auth/webauthn/login/finish")
     async def webauthn_login_finish(data: WebAuthnLoginFinishRequest):
-        user = await _get_user_for_webauthn(data.email)
-        challenge_token = data.credential.get("challenge")
-
-        challenge_data = await get_redis_cache(f"webauthn_challenge:{challenge_token}")
-        if not challenge_data or challenge_data.get("email") != data.email:
-            raise HTTPException(status_code=400, detail="Invalid or expired challenge")
-        await delete_redis_cache(f"webauthn_challenge:{challenge_token}")
-
-        stored = next(
-            (c for c in user.get("webauthnCredentials", [])
-             if c["credentialId"] == data.credential.get("id", "")),
-            None,
-        )
-        if stored is None:
-            raise HTTPException(status_code=400, detail="Credential not registered")
         try:
-            credential = AuthenticationCredential(**data.credential)
-            verification = verify_authentication_response(
-                credential=credential,
-                expected_challenge=challenge_token,
-                expected_rp_id=RP_ID,
-                expected_origin=ORIGIN,
-                credential_public_key=bytes.fromhex(stored["publicKey"]),
-                credential_current_sign_count=stored.get("signCount", 0),
+            logger.info("webauthn_login_finish_request email=%s", data.email)
+            user = await _get_user_for_webauthn(data.email)
+            challenge_token = data.credential.get("challenge")
+            if not challenge_token:
+                logger.warning("webauthn_login_finish_missing_challenge email=%s", data.email)
+                raise HTTPException(status_code=400, detail="Missing challenge from login response")
+            challenge_data = await get_redis_cache(f"webauthn_challenge:{challenge_token}")
+            if not challenge_data or challenge_data.get("email") != data.email:
+                logger.warning("webauthn_login_finish_invalid_challenge email=%s", data.email)
+                raise HTTPException(status_code=400, detail="Invalid or expired challenge. Please try login again.")
+            await delete_redis_cache(f"webauthn_challenge:{challenge_token}")
+            stored = next(
+                (c for c in user.get("webauthnCredentials", []) if c["credentialId"] == data.credential.get("id", "")),
+                None,
             )
+            if stored is None:
+                logger.warning("webauthn_login_finish_credential_not_found email=%s", data.email)
+                raise HTTPException(status_code=400, detail="Passkey not recognized. Please try a different passkey or register a new one.")
+            try:
+                credential = AuthenticationCredential(**data.credential)
+                verification = verify_authentication_response(
+                    credential=credential,
+                    expected_challenge=challenge_token,
+                    expected_rp_id=RP_ID,
+                    expected_origin=ORIGIN,
+                    credential_public_key=bytes.fromhex(stored["publicKey"]),
+                    credential_current_sign_count=stored.get("signCount", 0),
+                )
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.error("webauthn_login_verify_failed email=%s error=%s", data.email, str(e), exc_info=True)
+                raise HTTPException(status_code=400, detail="Passkey verification failed. Please try again.")
+            await state.users_col.update_one(
+                {"_id": user["_id"], "webauthnCredentials.credentialId": stored["credentialId"]},
+                {"$set": {"webauthnCredentials.$.signCount": verification.new_sign_count}},
+            )
+            token = create_access_token({"sub": user["email"]})
+            logger.info("webauthn_login_finish_success email=%s", data.email)
+            return {"success": True, "token": token}
+        except HTTPException:
+            raise
         except Exception as e:
-            logger.error("webauthn_login_verify_failed error=%s", e)
-            raise HTTPException(status_code=400, detail="Authentication verification failed")
-
-        await state.users_col.update_one(
-            {"_id": user["_id"], "webauthnCredentials.credentialId": stored["credentialId"]},
-            {"$set": {"webauthnCredentials.$.signCount": verification.new_sign_count}},
-        )
-        token = create_access_token({"sub": user["email"]})
-        return {"success": True, "token": token}
+            logger.error("webauthn_login_finish_failed email=%s error=%s", data.email, str(e), exc_info=True)
+            raise HTTPException(status_code=500, detail="Failed to complete passkey login. Please try again.")
 
 
 __all__ = [

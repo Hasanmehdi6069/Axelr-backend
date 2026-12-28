@@ -4,13 +4,14 @@ The Switch agent runs `python backend/appwrite_backend.py get-incident <id>`
 and reads JSON from stdout. This keeps the agent harness simple and lets
 the same engine be reused by Sentinel, PayPal Agent, etc.
 """
+
 from __future__ import annotations
 
 import asyncio
 import json
 import sys
 
-from axelr_insights_engine import init, get_engine
+from axelr_insights_engine import get_engine, init
 
 
 async def main() -> None:

@@ -1,19 +1,26 @@
 """
-AXELR Test Fixtures — single source of truth.
-=============================================
-Forces the app into degraded mode *before* any project import so no test
-ever touches Redis, Mongo, or a real LLM provider. Every fixture is opt-in.
+tests/conftest.py: slim core fixtures only.
 
-Design goals:
-    - Zero network. Ever.
-    - Zero Mongo. Ever.
-    - Deterministic. Same inputs → same outputs, always.
+Replaces the 557-line conftest. Hackathon fixtures (Sentinel, Vultr, Apex,
+Insights, Ops Room, Bharat, Buildx, Inbox, PayPal), NOTICE and make_config
+do NOT belong here; move them to hackathons/conftest.py with those modules.
+
+Fixes vs original:
+  - env is FORCED, not setdefault: a CI box with real MONGO_URI/REDIS_URL
+    or provider keys no longer leaks into "zero network" tests
+  - provider API keys are stripped before any project import
+  - outbound sockets blocked except localhost (live tests exempt)
+  - one marker set, one live gate (PYTEST_LIVE=1 or --live)
+  - clear_caches always yields (original could end without yielding)
+  - client fixture is honest: TestClient context manager RUNS lifespan,
+    in degraded env; client_no_lifespan is the no-lifespan variant
+  - authed_headers no longer invents "Bearer test-token"
 """
 from __future__ import annotations
 
-import asyncio
 import importlib
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -21,134 +28,179 @@ from typing import Any
 
 import pytest
 
-# ─── Force degraded mode BEFORE any project import ──────────────────────────
-os.environ.setdefault("ENV", "dev")
-os.environ.setdefault("JWT_SECRET", "test-secret-key-xxxxxxxxxxxxxxxxxxxxxxxxxx")
-os.environ.setdefault("ENABLE_INTENT_CLASSIFIER", "false")
-os.environ.setdefault("ENABLE_CONTEXT_REGISTRY", "false")
-os.environ.setdefault("ENABLE_CRITIC", "false")
-os.environ.setdefault("ENABLE_SELF_HEAL", "false")
-os.environ.setdefault("ENABLE_BLAST_RADIUS", "false")
-os.environ.setdefault("ENABLE_PR_DEFENSE", "false")
-os.environ.setdefault("MONGO_URI", "")
-os.environ.setdefault("REDIS_URL", "")
-os.environ.setdefault("WORKER_URL", "")
-os.environ.setdefault("DATA_WORKER_URL", "")
-os.environ.setdefault("WEBHOOK_INBOUND_TOKEN", "test-token")
-os.environ.setdefault("WEBHOOK_INBOUND_SECRET", "test-secret")
-os.environ.setdefault("WEBHOOK_CALLBACK_SECRET", "test-callback-secret")
-os.environ.setdefault("AXELR_LOCAL_ROUTER", "on")
-os.environ.setdefault("AXELR_LOCAL_VERIFY", "on")
-os.environ.setdefault("AXELR_CHAOS_ENABLED", "false")
+ROOT = Path(os.getenv("AXELR_ROOT", Path(__file__).resolve().parent.parent))
+for _p in (ROOT, ROOT / "core" / "axelr-sovereign.engine"):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
-_ROOT = Path(__file__).resolve().parent.parent
-_SOVEREIGN_ENGINE = _ROOT / "core" / "axelr-sovereign.engine"
-_HACKATHONS_DIR = _ROOT / "hackathons"
-_BHARAT_AGENT_DIR = _HACKATHONS_DIR / "axelr_bharat_civic_agent"
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-if str(_SOVEREIGN_ENGINE) not in sys.path:
-    sys.path.insert(0, str(_SOVEREIGN_ENGINE))
-if str(_HACKATHONS_DIR) not in sys.path:
-    sys.path.insert(0, str(_HACKATHONS_DIR))
-if str(_BHARAT_AGENT_DIR) not in sys.path:
-    sys.path.insert(0, str(_BHARAT_AGENT_DIR))
+# Force degraded, keyless env BEFORE any project import.
+if os.getenv("AXELR_TEST_PRESERVE_ENV") != "1":
+    for _k in list(os.environ):
+        if _k.endswith(("_API_KEY", "_API_SECRET", "_ACCESS_TOKEN")):
+            del os.environ[_k]
+    os.environ.update({
+        "ENV": "test",
+        "JWT_SECRET": "test-secret-key-xxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ENABLE_INTENT_CLASSIFIER": "false",
+        "ENABLE_CONTEXT_REGISTRY": "false",
+        "ENABLE_CRITIC": "false",
+        "ENABLE_SELF_HEAL": "false",
+        "ENABLE_BLAST_RADIUS": "false",
+        "ENABLE_PR_DEFENSE": "false",
+        "MONGO_URI": "", "REDIS_URL": "", "WORKER_URL": "",
+        "DATA_WORKER_URL": "", "AXELR_CHAOS_ENABLED": "false",
+        "AXELR_LOCAL_ROUTER": "on", "AXELR_LOCAL_VERIFY": "on",
+        "WEBHOOK_INBOUND_TOKEN": "test-token",
+        "WEBHOOK_INBOUND_SECRET": "test-secret",
+        "WEBHOOK_CALLBACK_SECRET": "test-callback-secret",
+    })
+
+MARKERS = {
+    "unit": "fast unit tests, always run",
+    "contract": "api/schema contract validation",
+    "security": "security boundary and fuzz tests",
+    "chaos": "fault injection and chaos engineering",
+    "quality": "code quality and invariant checks",
+    "e2e": "end-to-end integration tests",
+    "slow": "over 2s wall clock, opt in with -m slow",
+    "live": "real server or providers, opt in with PYTEST_LIVE=1",
+    "perf": "wall clock performance, opt in with -m perf",
+    "stress": "sustained load, opt in with -m stress",
+    "load": "production load, opt in with -m load",
+    "core_coverage": "core module coverage verification",
+    "test_coverage": "test suite coverage verification",
+    "api_contract": "API contract and interface verification",
+    "production_ready": "production readiness gate checks",
+    "import_stress": "parallel import stress tests",
+    "memory_stress": "memory footprint and allocation tests",
+    "concurrency_stress": "concurrency and parallelism tests",
+    "hackathon_verify": "hackathon module functional verification",
+    "system_integrity": "system integrity and checksum tests",
+    "throughput_benchmark": "system throughput benchmark tests",
+}
+OPT_IN = ("slow", "perf", "stress", "load")
 
 
-# ─── Markers ─────────────────────────────────────────────────────────────────
 def pytest_configure(config):
-    for line in (
-        "unit: pure logic, no I/O",
-        "contract: wire/schema shapes",
-        "security: adversarial inputs",
-        "chaos: fault injection",
-        "quality: conformance, gates, evals",
-        "e2e: end-to-end journeys",
-        "slow: > 2s wall-clock",
-        "requires_network: hits a real external service",
-        "live: real providers (opt-in via --live)",
-    ):
-        config.addinivalue_line("markers", line)
+    for name, desc in MARKERS.items():
+        config.addinivalue_line("markers", f"{name}: {desc}")
 
 
-# ─── --live flag ─────────────────────────────────────────────────────────────
 def pytest_addoption(parser):
     parser.addoption("--live", action="store_true", default=False,
-                     help="Run live-network tests")
+                     help="run live tests (same gate as PYTEST_LIVE=1)")
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--live"):
-        return
-    skip = pytest.mark.skip(reason="live test — pass --live to run")
+    live_ok = config.getoption("--live") or os.getenv("PYTEST_LIVE") == "1"
+    markexpr = config.option.markexpr or ""
     for item in items:
-        if "live" in item.keywords:
-            item.add_marker(skip)
+        if "live" in item.keywords and not live_ok:
+            item.add_marker(pytest.mark.skip(reason="live: pass --live or PYTEST_LIVE=1"))
+        for marker in OPT_IN:
+            if marker in item.keywords and marker not in markexpr:
+                item.add_marker(pytest.mark.skip(reason=f"{marker}: run with -m {marker}"))
 
 
-# ─── FastAPI client (no lifespan → no Redis/Mongo connection) ────────────────
-@pytest.fixture(scope="session")
-def client():
-    from fastapi.testclient import TestClient
-    from api.warhead import create_app
-    app = create_app()
-    with TestClient(app, raise_server_exceptions=False) as c:
-        yield c
+def require_or_skip(exc: Exception, what: str, env: str = "AXELR_REQUIRE_PROJECT"):
+    """Skip locally, FAIL in CI when the strict env flag is set.
+    A missing core module must never be a silent green in CI."""
+    if os.getenv(env) == "1":
+        pytest.fail(f"{what} required ({env}=1) but unavailable: {exc}")
+    pytest.skip(f"{what} unavailable: {exc}")
+
+
+@pytest.fixture(autouse=True)
+def _no_network(request, monkeypatch):
+    """Zero network means zero network. Localhost only; live tests exempt."""
+    if "live" in request.node.keywords or os.getenv("AXELR_ALLOW_NETWORK") == "1":
+        yield
+        return
+    real_connect = socket.socket.connect
+
+    def guarded(self, address):
+        host = address[0] if isinstance(address, tuple) else ""
+        if host in ("127.0.0.1", "localhost", "::1", ""):
+            return real_connect(self, address)
+        raise RuntimeError(f"network blocked in tests: connect to {address!r} "
+                           f"(mark live or set AXELR_ALLOW_NETWORK=1)")
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    yield
 
 
 @pytest.fixture(scope="session")
 def app():
-    from api.warhead import create_app
-    return create_app()
+    try:
+        from app import app as _app
+    except Exception as e:
+        require_or_skip(e, "app.py app")
+    return _app
 
 
-# ─── anyio backend ───────────────────────────────────────────────────────────
+@pytest.fixture(scope="session")
+def client(app):
+    """Lifespan RUNS, against the forced degraded env above."""
+    from fastapi.testclient import TestClient
+    with TestClient(app, raise_server_exceptions=False) as c:
+        yield c
+
+
+@pytest.fixture()
+def client_no_lifespan(app):
+    from fastapi.testclient import TestClient
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture()
+def authed_headers():
+    token = os.getenv("AXELR_TEST_JWT")
+    if not token:
+        pytest.skip("AXELR_TEST_JWT not set; refusing to invent a fake token")
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.fixture(scope="session")
 def anyio_backend():
     return "asyncio"
 
 
-# ─── Deterministic clock ─────────────────────────────────────────────────────
 class _FakeClock:
     def __init__(self, start: float = 1_700_000_000.0):
         self._t = start
-
     def now(self) -> float:
         return self._t
-
     def advance(self, seconds: float) -> None:
         self._t += seconds
 
 
-@pytest.fixture
+@pytest.fixture()
 def fake_clock(monkeypatch):
+    """Patches time.time only. Prefer injecting a clock into the code
+    under test; global patching is a last resort."""
     clk = _FakeClock()
     monkeypatch.setattr(time, "time", clk.now)
     return clk
 
 
-# ─── Route-function stub ─────────────────────────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def fake_route_fn():
-    """Canned route_fn keyed on prompt substring."""
     calls: list[dict] = []
 
-    async def _route(
-        workspace: str = "core", task_type: str = "structuring",
-        prompt: str = "", history: Any = None, files: Any = None,
-        max_tokens: int = 2048, temp: float = 0.4, tier: str = "free",
-        user: Any = None, context: str = "", request: Any = None,
-        **kw: Any,
-    ) -> dict[str, Any]:
+    async def _route(workspace="core", task_type="structuring", prompt="",
+                     history=None, files=None, max_tokens=2048, temp=0.4,
+                     tier="free", user=None, context="", request=None, **kw):
         calls.append({"workspace": workspace, "prompt": prompt,
                       "task_type": task_type})
         for marker, reply in _route.responses.items():
             if marker in prompt:
-                return {"success": True, "text": reply, "provider": "stub",
-                        "model_used": "stub", "tokens_used": len(reply.split()),
-                        "latency_ms": 1.0}
-        return {"success": True, "text": _route.default, "provider": "stub",
-                "model_used": "stub", "tokens_used": 1, "latency_ms": 1.0}
+                text = reply
+                break
+        else:
+            text = _route.default
+        return {"success": True, "text": text, "provider": "stub",
+                "model_used": "stub", "tokens_used": len(text.split()),
+                "latency_ms": 1.0}
 
     _route.responses: dict[str, str] = {}
     _route.default = "DEFAULT_STUB_REPLY"
@@ -158,78 +210,89 @@ def fake_route_fn():
     return _route
 
 
-# ─── Stub user ───────────────────────────────────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def stub_user():
-    return {
-        "_id": "u_test_0001",
-        "email": "test@example.com",
-        "tier": "free",
-        "enhancerQuota": {"date": "1970-01-01", "count": 0, "limit": 3},
-    }
+    return {"_id": "u_test_0001", "email": "test@example.com", "tier": "free",
+            "enhancerQuota": {"date": "1970-01-01", "count": 0, "limit": 3}}
 
 
-# ─── Clear in-process caches between tests ───────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def clear_caches():
+    """Always yields, even when the cache modules are absent."""
+    clearers = []
     try:
         import api.state as state_mod
-    except Exception:
-        yield
-        return
-    objs = []
-    for name in ("ai_cache",):
-        obj = getattr(state_mod.state, name, None)
+        obj = getattr(state_mod.state, "ai_cache", None)
         if obj is not None and hasattr(obj, "clear"):
-            objs.append(obj)
-    for o in objs:
+            clearers.append(obj.clear)
+    except Exception:
+        pass
+    try:
+        from core import cache
+        for name in ("SemanticCache", "BM25Cache"):
+            cls = getattr(cache, name, None)
+            if cls and hasattr(cls, "_reset_for_tests"):
+                clearers.append(cls._reset_for_tests)
+    except Exception:
+        pass
+    for clear in clearers:
         try:
-            o.clear()
+            clear()
         except Exception:
             pass
     yield
-    for o in objs:
+    for clear in clearers:
         try:
-            o.clear()
+            clear()
         except Exception:
             pass
 
 
-# ─── Fake Redis ──────────────────────────────────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def fake_redis():
     fakeredis = pytest.importorskip("fakeredis")
     return fakeredis.aioredis.FakeRedis()
 
 
-# ─── HTTP mock (respx) ───────────────────────────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def http_mock():
     respx = pytest.importorskip("respx")
     with respx.mock(assert_all_called=False) as mock:
         yield mock
 
 
-# ─── Chaos probe control ─────────────────────────────────────────────────────
-@pytest.fixture
-def chaos(monkeypatch):
+@pytest.fixture()
+def chaos():
+    """Chaos probe control with full env + module state restoration."""
+    keys = ("AXELR_CHAOS_ENABLED", "AXELR_CHAOS_RATE", "AXELR_CHAOS_DELAY_S",
+            "AXELR_CHAOS_PROVIDERS", "AXELR_CHAOS_SEED")
+    saved = {k: os.environ.get(k) for k in keys}
+
+    def _load():
+        try:
+            import chaos_probe
+        except Exception as e:
+            require_or_skip(e, "chaos_probe")
+        return importlib.reload(chaos_probe)
+
     def _enable(rate: float = 1.0, providers: str = "", delay_s: float = 0.05):
-        monkeypatch.setenv("AXELR_CHAOS_ENABLED", "true")
-        monkeypatch.setenv("AXELR_CHAOS_RATE", str(rate))
-        monkeypatch.setenv("AXELR_CHAOS_DELAY_S", str(delay_s))
-        monkeypatch.setenv("AXELR_CHAOS_PROVIDERS", providers)
-        monkeypatch.setenv("AXELR_CHAOS_SEED", "42")
-        import chaos_probe
-        importlib.reload(chaos_probe)
-        return chaos_probe
+        os.environ.update({
+            "AXELR_CHAOS_ENABLED": "true", "AXELR_CHAOS_RATE": str(rate),
+            "AXELR_CHAOS_DELAY_S": str(delay_s),
+            "AXELR_CHAOS_PROVIDERS": providers, "AXELR_CHAOS_SEED": "42",
+        })
+        return _load()
 
     def _disable():
-        monkeypatch.setenv("AXELR_CHAOS_ENABLED", "false")
-        import chaos_probe
-        importlib.reload(chaos_probe)
+        os.environ["AXELR_CHAOS_ENABLED"] = "false"
+        return _load()
 
     yield _enable, _disable
-    os.environ["AXELR_CHAOS_ENABLED"] = "false"
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
     try:
         import chaos_probe
         importlib.reload(chaos_probe)
@@ -237,17 +300,7 @@ def chaos(monkeypatch):
         pass
 
 
-# ─── Repo-index tmp dir ──────────────────────────────────────────────────────
-@pytest.fixture
-def repo_index_tmp(tmp_path):
-    pkg = tmp_path / "repo"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    return pkg
-
-
-# ─── SSE parser (single source of truth) ────────────────────────────────────
-@pytest.fixture
+@pytest.fixture()
 def sse_parse():
     def _parse(frame: str) -> tuple[str, dict]:
         import json
@@ -263,39 +316,8 @@ def sse_parse():
         except Exception:
             return event, {"_raw": raw}
     return _parse
-    # ── Core scope fixtures ────────────────────────────────────────────────────
 
-@pytest.fixture
+
+@pytest.fixture()
 def tmp_consent_dir(tmp_path):
-    """Isolated consent store dir per test."""
     return tmp_path / "consent"
-
-
-@pytest.fixture
-def clear_caches():
-    """Reset all singletons/LRUs that can leak state across tests."""
-    from core import cache, token_governor, memory
-    for name in ("SemanticCache", "BM25Cache"):
-        cls = getattr(cache, name, None)
-        if cls and hasattr(cls, "_reset_for_tests"):
-            cls._reset_for_tests()
-    yield
-
-
-def pytest_configure(config):
-    config.addinivalue_line(
-        "markers", "perf: slow wall-clock performance tests (skipped by default)"
-    )
-    config.addinivalue_line(
-        "markers", "stress: sustained load tests (skipped by default)"
-    )
-
-
-def pytest_collection_modifyitems(config, items):
-    skip_perf = not config.getoption("-m") or "perf" not in config.getoption("-m")
-    skip_stress = not config.getoption("-m") or "stress" not in config.getoption("-m")
-    for item in items:
-        if skip_perf and "perf" in item.keywords:
-            item.add_marker(pytest.mark.skip(reason="perf test — run with -m perf"))
-        if skip_stress and "stress" in item.keywords:
-            item.add_marker(pytest.mark.skip(reason="stress test — run with -m stress"))

@@ -115,7 +115,7 @@ class HybridRouter:
         )
         self._init_latency_model()
         logger.info("HybridRouter (Production) initialized - ready for workload distribution between edge devices and Vultr cloud")
-    
+
     def _init_latency_model(self) -> None:
         """Initialize baseline latency estimates for each workload type"""
         self.latency_model = {
@@ -128,12 +128,12 @@ class HybridRouter:
             "model_training": (100000, 10000),# Cloud only
             "unknown": (100, 100)
         }
-    
+
     def register_local_device(self, device: DeviceCapabilities) -> None:
         """Register a local edge device capable of running low-latency workloads"""
         self.local_devices[device.device_id] = device
         logger.info(f"Registered local device {device.device_id} - memory: {device.available_memory_mb}MB")
-    
+
     def classify_workload(self, task_type: str, data_size_kb: float) -> WorkloadProfile:
         """Classify incoming workload and generate its performance profile"""
         # Map API task types to workload categories
@@ -147,13 +147,13 @@ class HybridRouter:
             "train": "model_training",
             "tokenize": "tokenization"
         }
-        
+
         workload_type = task_mapping.get(task_type, "unknown")
         local_base, cloud_base = self.latency_model[workload_type]
-        
+
         # Scale latency based on data size
         data_factor = 1.0 + (data_size_kb / 1024)  # 1MB adds 100% overhead
-        
+
         return WorkloadProfile(
             type=workload_type,
             estimated_latency_local_ms=local_base * data_factor,
@@ -163,7 +163,7 @@ class HybridRouter:
             is_low_latency=workload_type in ["intent_parser", "speech_recognition", "tokenization"],
             data_size_kb=data_size_kb
         )
-    
+
     def _get_memory_requirement(self, workload_type: WorkloadType) -> float:
         """Return memory requirements in MB for workload type"""
         memory_requirements = {
@@ -177,7 +177,7 @@ class HybridRouter:
             "unknown": 500
         }
         return memory_requirements.get(workload_type, 500)
-    
+
     def _get_compute_requirement(self, workload_type: WorkloadType) -> float:
         """Return compute units required (1 = 1 vCPU)"""
         compute_requirements = {
@@ -191,11 +191,11 @@ class HybridRouter:
             "unknown": 1.0
         }
         return compute_requirements.get(workload_type, 1.0)
-    
+
     def calculate_cloud_adjusted_latency(self, profile: WorkloadProfile, device: DeviceCapabilities) -> float:
         """Calculate cloud latency adjusted for real-time network conditions"""
         base_latency = profile.estimated_latency_cloud_ms
-        
+
         # Add network overhead if we have real-time data
         if device.network_conditions:
             # RTT adds round-trip time
@@ -207,7 +207,7 @@ class HybridRouter:
             # Bandwidth limits data transfer time
             transfer_time = (profile.data_size_kb * 8) / max(device.network_conditions.bandwidth_mbps, 0.1) * 1000
             base_latency += transfer_time
-        
+
         return base_latency
 
     def select_best_local_device(self, profile: WorkloadProfile) -> Optional[DeviceCapabilities]:
@@ -229,15 +229,15 @@ class HybridRouter:
                 cloud_latency = self.calculate_cloud_adjusted_latency(profile, device)
                 net_gain = cloud_latency - latency_score
                 eligible_devices.append((latency_score, net_gain, device))
-        
+
         if not eligible_devices:
             return None
-        
+
         # Sort by latency score first, then net cloud gain
         eligible_devices.sort(key=lambda x: (x[0], -x[1]))
         return eligible_devices[0][2]
-    
-        async def sync_state_between_environments(
+
+    async def sync_state_between_environments(
         self,
         origin_device_id: str,
         target_device_id: str,
@@ -245,14 +245,14 @@ class HybridRouter:
     ) -> bool:
         """Cryptographically verified state sync between local and cloud environments"""
         sync_package = StateSyncPackage.generate(state, origin_device_id, target_device_id)
-        
+
         if not sync_package.verify():
             logger.error(f"State sync failed integrity check: {origin_device_id} → {target_device_id}")
             raise StateSyncError("State package failed cryptographic verification")
-        
+
         self.state_sync_history.append(sync_package)
         logger.debug(f"State sync successful: {origin_device_id} → {target_device_id} (hash: {sync_package.state_hash[:16]})")
-        
+
         # Emit telemetry for sync success
         self.telemetry.capture(Metric(
             name="state_sync.success",
@@ -276,14 +276,14 @@ class HybridRouter:
             # Check circuit breaker before routing
             if not self.circuit_breaker.allow_request():
                 raise CircuitBreakerOpenError("Hybrid routing circuit breaker is open")
-            
+
             # Classify workload
             profile = self.classify_workload(task_type, data_size_kb)
-            
+
             # Check if workload is low-latency and we have capable local device
             best_device = self.select_best_local_device(profile)
             can_run_locally = best_device is not None
-            
+
             # Calculate network-adjusted latencies for accurate decision
             if best_device:
                 cloud_adjusted_latency = self.calculate_cloud_adjusted_latency(profile, best_device)
@@ -291,13 +291,13 @@ class HybridRouter:
             else:
                 cloud_adjusted_latency = profile.estimated_latency_cloud_ms
                 local_adjusted_latency = float('inf')
-            
+
             # Make routing decision with mathematical optimization
             if profile.is_low_latency and can_run_locally and local_adjusted_latency < cloud_adjusted_latency:
                 # Sync initial state to local device if provided
                 if initial_state and best_device:
                     await self.sync_state_between_environments("cloud", best_device.device_id, initial_state)
-                
+
                 # Run locally for low latency
                 decision = RoutingDecision(
                     workload_id=workload_id,
@@ -307,27 +307,27 @@ class HybridRouter:
                 )
                 logger.debug(f"Routing {workload_id} to local: {decision.reason}")
                 self.routing_history.append(decision)
-                
+
                 # Execute locally with timeout protection
                 result = await asyncio.wait_for(
                     local_executor(*args, **kwargs),
                     timeout=local_adjusted_latency / 1000 * 2  # 2x buffer
                 )
-                
+
                 # EWMA latency update for predictive accuracy
                 actual_latency = (datetime.now(timezone.utc) - decision.timestamp).total_seconds() * 1000
                 best_device.current_latency_ms = (best_device.current_latency_ms * 0.9) + (actual_latency * 0.1)
-                
+
                 # Record success in circuit breaker
                 self.circuit_breaker.record_success()
-                
+
                 # Emit telemetry
                 self.telemetry.capture(Metric(
                     name="workload.routed",
                     value=actual_latency,
                     tags={"target": "local", "type": profile.type, "workload_id": workload_id}
                 ))
-                
+
                 return result, decision
             else:
                 # Run in Vultr cloud for heavy computation
@@ -335,7 +335,7 @@ class HybridRouter:
                     reason = f"No eligible local device for {profile.type}, routing to Vultr cloud GPU"
                 else:
                     reason = f"Cloud better for {profile.type} (adjusted: {cloud_adjusted_latency:.2f}ms vs local: {local_adjusted_latency:.2f}ms)"
-                
+
                 decision = RoutingDecision(
                     workload_id=workload_id,
                     target="cloud",
@@ -344,20 +344,20 @@ class HybridRouter:
                 )
                 logger.debug(f"Routing {workload_id} to cloud: {decision.reason}")
                 self.routing_history.append(decision)
-                
+
                 # Execute in Vultr cloud with VultrOrchestrator scheduling
                 from .sandbox_execution import get_vultr_orchestrator
                 await get_vultr_orchestrator().schedule_cloud_workload(workload_id, profile)
-                
+
                 # Execute with cloud-specific timeout
                 result = await asyncio.wait_for(
                     cloud_executor(*args, **kwargs),
                     timeout=cloud_adjusted_latency / 1000 * 2  # 2x buffer
                 )
-                
+
                 # Record success
                 self.circuit_breaker.record_success()
-                
+
                 # Emit telemetry
                 actual_latency = (datetime.now(timezone.utc) - decision.timestamp).total_seconds() * 1000
                 self.telemetry.capture(Metric(
@@ -365,9 +365,9 @@ class HybridRouter:
                     value=actual_latency,
                     tags={"target": "cloud", "type": profile.type, "workload_id": workload_id}
                 ))
-                
+
                 return result, decision
-                
+
         except Exception as e:
             # Record failure in circuit breaker
             self.circuit_breaker.record_failure()
@@ -378,28 +378,28 @@ class HybridRouter:
                 tags={"type": task_type, "error": str(e)}
             ))
             raise HybridRoutingError(f"Failed to route workload {workload_id}: {str(e)}") from e
-    
+
     def audit(self) -> Dict[str, Any]:
         """Audit method for core system audit pipeline"""
         return self.get_routing_stats()
-    
+
     def get_routing_stats(self) -> Dict[str, Any]:
         """Get statistics about routing decisions"""
         if not self.routing_history:
             return {
-                "total": 0, 
-                "local_routed": 0, 
+                "total": 0,
+                "local_routed": 0,
                 "cloud_routed": 0,
                 "state_syncs": len(self.state_sync_history),
                 "active_local_devices": len([d for d in self.local_devices.values() if d.is_online])
             }
-        
+
         local_count = sum(1 for d in self.routing_history if d.target == "local")
         cloud_count = len(self.routing_history) - local_count
-        
+
         avg_latency_local = sum(d.estimated_latency_ms for d in self.routing_history if d.target == "local") / max(local_count, 1) if local_count > 0 else 0
         avg_latency_cloud = sum(d.estimated_latency_ms for d in self.routing_history if d.target == "cloud") / max(cloud_count, 1) if cloud_count > 0 else 0
-        
+
         return {
             "total": len(self.routing_history),
             "local_routed": local_count,

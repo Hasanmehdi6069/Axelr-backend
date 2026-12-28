@@ -1,5 +1,6 @@
-# api/warhead.py — canonical app factory
+# app.py — canonical application factory
 """AXELR AI — Canonical FastAPI Application Assembly."""
+
 from __future__ import annotations
 
 import datetime as _dt
@@ -9,7 +10,6 @@ import sys
 
 import structlog
 from dotenv import load_dotenv
-
 load_dotenv(override=False)  # UTF-8 default
 
 logging.basicConfig(
@@ -45,20 +45,31 @@ from api.middleware import (
 )
 from api.routes_admin import router as admin_router
 from api.routes_chat import router as chat_router
-from api.routes_tools import router as tools_router
 from api.routes_ops import router as ops_router
+from api.routes_tools import router as tools_router
 from api.state import state
+from api.axelr_api import router as axelr_router, library_router as local_library_router, byok_router
+
+twin_bridge_router = None
+try:
+    from api.twin_bridge import router as twin_bridge_router
+except Exception as e:
+    logger.warning("twin_bridge_router_unavailable error=%s", e)
 
 
 def _allowed_origins() -> list[str]:
     configured = (ORIGIN or "https://axelr.in").strip().rstrip("/")
-    return list(dict.fromkeys([
-        configured,
-        "https://axelr.in",
-        "http://localhost:5500",
-        "http://127.0.0.1:5500",
-        "https://axelr-backend.onrender.com",
-    ]))
+    return list(
+        dict.fromkeys(
+            [
+                configured,
+                "https://axelr.in",
+                "http://localhost:5500",
+                "http://127.0.0.1:5500",
+                "https://axelr-backend.onrender.com",
+            ]
+        )
+    )
 
 
 def create_app() -> FastAPI:
@@ -74,10 +85,18 @@ def create_app() -> FastAPI:
     app.include_router(tools_router)
     app.include_router(admin_router)
     app.include_router(ops_router)
+    app.include_router(byok_router)
+    app.include_router(local_library_router)
+    if twin_bridge_router is not None:
+        app.include_router(twin_bridge_router)
+    app.include_router(axelr_router)
 
     # Optional routers (degrade gracefully)
     try:
-        from core.dag_orchestrator import router as adjudicator_router
+        import importlib
+
+        adjudicator_module = importlib.import_module("core.dag_orchestrator")
+        adjudicator_router = getattr(adjudicator_module, "router")
         app.include_router(adjudicator_router)
     except Exception as e:
         logger.warning("adjudicator_router_unavailable error=%s", e)
@@ -85,6 +104,7 @@ def create_app() -> FastAPI:
     try:
         from api.qstash_webhook import init_instrumentation
         from api.qstash_webhook import router as qstash_router
+
         app.include_router(qstash_router)
         init_instrumentation(app)
         logger.info("qstash_webhook_router_mounted")
@@ -95,8 +115,12 @@ def create_app() -> FastAPI:
         from api.ai_router import route_ai_request_parallel
         from api.config import get_http_client
         from core.io_pipeline import make_webhook_router
-        app.include_router(make_webhook_router(
-            route_ai_request_parallel, http_client=get_http_client()))
+
+        app.include_router(
+            make_webhook_router(
+                route_ai_request_parallel, http_client=get_http_client()
+            )
+        )
         logger.info("webhook_router_mounted")
     except Exception as e:
         logger.warning("webhook_router_unavailable error=%s", e)
@@ -113,7 +137,8 @@ def create_app() -> FastAPI:
         overall_healthy = True
 
         module_statuses["axelr_core"] = {
-            "status": "healthy", "message": "Core infrastructure operational",
+            "status": "healthy",
+            "message": "Core infrastructure operational",
         }
 
         db_healthy = state.db_available and state.client is not None
@@ -166,13 +191,17 @@ def create_app() -> FastAPI:
             health_attr = getattr(mod, "health", None)
             if health_attr is not None:
                 import asyncio as _a
+
                 if _a.iscoroutinefunction(health_attr):
                     return {"module": module_name, **(await health_attr())}
                 return {"module": module_name, **health_attr()}
             return {"module": module_name, "status": "available"}
         except Exception as e:
-            return {"module": module_name, "status": "unavailable",
-                    "error": str(e)[:200]}
+            return {
+                "module": module_name,
+                "status": "unavailable",
+                "error": str(e)[:200],
+            }
 
     # Boot layer (contract + audit)
     with _contextlib_suppress():
@@ -183,6 +212,7 @@ def create_app() -> FastAPI:
 
 def _contextlib_suppress():
     import contextlib
+
     return contextlib.suppress(Exception)
 
 
@@ -192,6 +222,7 @@ logger.info("axelr_app_initialized")
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=True)
 
 
